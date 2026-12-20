@@ -112,20 +112,24 @@ def _shutdown_engines():
             state[key] = None
 
 
-def _start_engines():
-    """Spawn whichever engine subprocesses the current mode needs, each side
-    from its own configured engine id."""
-    _shutdown_engines()
-    mode = state["mode"]
-    if mode == "human_vs_engine":
-        engine_color = chess.BLACK if state["human_color"] == chess.WHITE else chess.WHITE
-        if engine_color == chess.WHITE:
-            state["engine_white"] = UCIClient(cmd=_cmd_for_engine(state["engine_white_id"]))
-        else:
-            state["engine_black"] = UCIClient(cmd=_cmd_for_engine(state["engine_black_id"]))
-    elif mode == "engine_vs_engine":
-        state["engine_white"] = UCIClient(cmd=_cmd_for_engine(state["engine_white_id"]))
-        state["engine_black"] = UCIClient(cmd=_cmd_for_engine(state["engine_black_id"]))
+def _spawn_engines(mode, human_color, white_id, black_id):
+    """Spawn whichever engine subprocesses the mode needs (white, black); on failure
+    the ones already started are quit and the error propagates."""
+    want_w = mode == "engine_vs_engine" or (mode == "human_vs_engine" and human_color == chess.BLACK)
+    want_b = mode == "engine_vs_engine" or (mode == "human_vs_engine" and human_color == chess.WHITE)
+    made = []
+    try:
+        for want, eid in ((want_w, white_id), (want_b, black_id)):
+            made.append(UCIClient(cmd=_cmd_for_engine(eid)) if want else None)
+    except Exception:
+        for c in made:
+            if c is not None:
+                try:
+                    c.quit()
+                except Exception:
+                    pass
+        raise
+    return made
 
 
 def _engine_for_turn():
@@ -261,27 +265,31 @@ def api_new_game():
         return jsonify({"error": f"unknown mode: {mode}"}), 400
 
     with _lock:
-        if fen:
-            try:
-                state["board"] = chess.Board(fen)
-            except ValueError as e:
-                return jsonify({"error": f"invalid FEN: {e}"}), 400
-        else:
-            state["board"] = chess.Board()
+        try:
+            board = chess.Board(fen) if fen else chess.Board()
+        except ValueError as e:
+            return jsonify({"error": f"invalid FEN: {e}"}), 400
+        if not board.is_valid():
+            return jsonify({"error": f"invalid FEN: {board.status().name}"}), 400
+        human_color = chess.WHITE if human_color_str == "w" else chess.BLACK
+        #Spawn first: a failure leaves the previous game untouched.
+        try:
+            white, black = _spawn_engines(mode, human_color, engine_white_id, engine_black_id)
+        except Exception as e:
+            return jsonify({"error": f"failed to start engine: {e}"}), 500
+        _shutdown_engines()
+        state["engine_white"], state["engine_black"] = white, black
+        state["board"] = board
         state["mode"] = mode
-        state["human_color"] = chess.WHITE if human_color_str == "w" else chess.BLACK
+        state["human_color"] = human_color
         state["engine_white_id"] = engine_white_id
         state["engine_black_id"] = engine_black_id
         state["history"] = []
         state["plies"] = []
         state["resigned"] = None
         state["has_game"] = True
-        state["start_fen"] = state["board"].fen()
+        state["start_fen"] = board.fen()
         state["movetime_ms"] = movetime_ms
-        try:
-            _start_engines()
-        except Exception as e:
-            return jsonify({"error": f"failed to start engine: {e}"}), 500
         return jsonify(_state_payload())
 
 

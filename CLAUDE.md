@@ -74,7 +74,7 @@ and both are playable (and pit-able against each other) in the local web UI.
 - `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
   no build step) web app driving the engines over UCI as subprocesses
   (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
-  each side's engine (Salmon vs SalmonNNUE, or Watch them fight). The server
+  one opponent and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
   keeps the `python-chess` game (per-ply SAN/material/eval swings, result
   reasons) and converts via FEN when calling `eval_board`.
 
@@ -105,7 +105,7 @@ python3 Salmon.py
 python3 SalmonNNUE.py
 ```
 
-Run the web UI (per-side engine selection lives in the Lobby):
+Run the web UI (the Lobby picks your opponent and colour):
 
 ```
 python3 UI/server.py

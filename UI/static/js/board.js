@@ -32,7 +32,6 @@ export async function createBoard(el, {pieces, theme}) {
       }
     },
     setOrientation: (c) => cb.setOrientation(c),
-    flip: () => cb.setOrientation(cb.getOrientation() === "w" ? "b" : "w"),
     orientation: () => cb.getOrientation(),
     enableInput(legalUcis, color, onMove) {
       legal = legalUcis;

@@ -1,10 +1,11 @@
 import * as api from "./api.js";
 import {createBoard} from "./board.js";
-import {renderPlay} from "./play.js";
+import {renderPlay, whenIdle as playIdle} from "./play.js";
 import {renderLobby} from "./lobby.js";
-import {renderLab} from "./lab.js";
+import {renderLab, whenIdle as labIdle} from "./lab.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
+const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const TABS = ["lobby", "play", "lab"];
 
 export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null};
@@ -19,8 +20,10 @@ let labBoard = null, labKey = null, labCreating = false;
 let gen = 0;
 export const bumpGen = () => { app.thinking = null; app.moving = false; app.error = null; return ++gen; };
 
-const rerender = () => { if (current) renderers[current](); };
+const rerender = () => { markError(); if (current) renderers[current](); };
 const fail = (e, retry = false) => { app.error = {msg: e.message || String(e), retry}; rerender(); };
+//engine errors only show on the Play card, so mark the Play tab button when one is pending
+const markError = () => document.querySelector('nav a[data-tab="play"]').classList.toggle("err", !!app.error);
 
 //create/recreate the board when the piece set or theme changed, then hand over to play.js
 async function renderPlayTab() {
@@ -30,7 +33,7 @@ async function renderPlayTab() {
   try {
     while (!board || boardKey !== app.settings.pieces + "/" + app.settings.theme) {
       const key = app.settings.pieces + "/" + app.settings.theme;
-      if (board) { board.destroy(); board = null; }
+      if (board) { await playIdle(); board.destroy(); board = null; }
       board = await createBoard(document.getElementById("board-play"), app.settings);
       boardKey = key;
     }
@@ -47,7 +50,7 @@ async function renderLabTab() {
   try {
     while (!labBoard || labKey !== app.settings.pieces + "/" + app.settings.theme) {
       const key = app.settings.pieces + "/" + app.settings.theme;
-      if (labBoard) { labBoard.destroy(); labBoard = null; }
+      if (labBoard) { await labIdle(); labBoard.destroy(); labBoard = null; }
       labBoard = await createBoard(document.getElementById("board-lab"), app.settings);
       labKey = key;
     }
@@ -87,9 +90,10 @@ const actions = {
   rematch() {
     const st = app.state, other = (c) => (c === "w" ? "b" : "w");
     const eng = st.human_color === "w" ? st.engine_black_id : st.engine_white_id;
-    const setup = st.mode === "human_vs_engine" ? {mode: st.mode, human_color: other(st.human_color), engine_white_id: eng, engine_black_id: eng}
-      : st.mode === "engine_vs_engine" ? {mode: st.mode, engine_white_id: st.engine_black_id, engine_black_id: st.engine_white_id}
-      : {mode: st.mode};
+    const fen = st.start_fen === START_FEN ? {} : {fen: st.start_fen};
+    const setup = st.mode === "human_vs_engine" ? {mode: st.mode, human_color: other(st.human_color), engine_white_id: eng, engine_black_id: eng, ...fen}
+      : st.mode === "engine_vs_engine" ? {mode: st.mode, engine_white_id: st.engine_black_id, engine_black_id: st.engine_white_id, ...fen}
+      : {mode: st.mode, ...fen};
     startGame(setup).catch((e) => fail(e));
   },
   gotoPly(n) { //the last ply is the live position
@@ -146,7 +150,10 @@ export async function startGame(setup) {
   bumpGen(); //before the await: drop the old game's in-flight engine reply
   let payload;
   try { payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs}); }
-  catch (e) { runEngines(); throw e; }
+  catch (e) {
+    try { setState(await api.getState()); } catch {} //re-sync with whatever the server kept
+    runEngines(); throw e;
+  }
   bumpGen();
   saveLastSetup(setup);
   app.viewPly = null; app.flipped = false;

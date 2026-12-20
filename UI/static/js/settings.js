@@ -24,10 +24,11 @@ export function initSettingsDialog({onChange, onLoadFen}) {
   };
   const change = () => {
     const s = {
-      movetimeMs: Math.max(100, parseInt(mt.value, 10) || DEFAULTS.movetimeMs),
+      movetimeMs: Math.min(5000, Math.max(100, parseInt(mt.value, 10) || DEFAULTS.movetimeMs)),
       pieces: pieces.value,
       theme: theme.value,
     };
+    mt.value = s.movetimeMs;
     saveSettings(s);
     onChange(s);
   };

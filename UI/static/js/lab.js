@@ -5,7 +5,8 @@ const $ = (id) => document.getElementById(id);
 const pawns = (cp) => (cp > 0 ? "+" : "") + (cp / 100).toFixed(1);
 const W = 600, H = 170, MID = H / 2, CLAMP = 1000;
 
-let latest = null, busy = false, again = false;
+let latest = null, busy = false, again = false, idle = Promise.resolve();
+export const whenIdle = () => idle;
 
 function graph(st, cur) {
   const cps = [st.start_eval_cp, ...st.plies.map((p) => p.eval_cp_after)];
@@ -51,7 +52,8 @@ export async function renderLab(app, board, {gotoPly}) {
   paint(app);
   if (busy) { again = true; return; }
   busy = true;
-  try { do { again = false; await syncBoard(); } while (again); } finally { busy = false; }
+  let release; idle = new Promise((r) => { release = r; });
+  try { do { again = false; await syncBoard(); } while (again); } finally { busy = false; release(); }
 }
 
 document.addEventListener("click", (e) => {

@@ -6,6 +6,7 @@ header{display:flex;align-items:center;gap:24px;padding:12px 24px;border-bottom:
 .logo i{color:var(--salmon);font-size:22px}
 nav{display:flex;gap:4px}
 nav a{color:var(--muted);text-decoration:none;padding:6px 14px;border-radius:999px;font-size:14px}
+nav a.err::after{content:"";display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--bad)}
 nav a.on{background:var(--salmon-dim);color:var(--salmon)}
 .spacer{flex:1}
 .iconbtn{background:none;border:0;cursor:pointer;color:var(--muted);font-size:20px}

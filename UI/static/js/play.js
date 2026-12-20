@@ -8,7 +8,9 @@ export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 const btn = (act, icon, label, cls = "", dis = false) => `<button class="btn ${cls}" data-act="${act}" aria-label="${label || act}"${dis ? " disabled" : ""}><i class="ti ti-${icon}"></i>${label}</button>`;
 
-let latest = null, busy = false, again = false;
+let latest = null, busy = false, again = false, idle = Promise.resolve();
+//resolves when no board sync is in flight (app.js swaps boards only then)
+export const whenIdle = () => idle;
 
 const engineOf = (app, color) => {
   const id = color === "w" ? app.state.engine_white_id : app.state.engine_black_id;
@@ -87,7 +89,7 @@ function statusHtml(app) {
   const turn = isHuman(st, st.turn)
     ? (st.mode === "human_vs_human" ? (st.turn === "w" ? "White" : "Black") + " to move." : "Your move.")
     : `${sideName(app, st.turn)} is thinking…`;
-  return `<strong>${turn}</strong>${st.is_check ? " Check." : ""} ${esc(said)}`;
+  return `<strong>${esc(turn)}</strong>${st.is_check ? " Check." : ""} ${esc(said)}`;
 }
 
 //"3." / "2..." for ply index i (same numbering as the move list)
@@ -148,7 +150,8 @@ export async function renderPlay(app, board, actions) {
   paint(app);
   if (busy) { again = true; return; }
   busy = true;
-  try { do { again = false; await syncBoard(); } while (again); } finally { busy = false; }
+  let release; idle = new Promise((r) => { release = r; });
+  try { do { again = false; await syncBoard(); } while (again); } finally { busy = false; release(); }
 }
 
 function step(app, actions, to) {

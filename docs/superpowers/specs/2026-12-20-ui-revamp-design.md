@@ -1,7 +1,7 @@
 # SalmonChess web UI revamp — design
 
 Date: 2026-12-20
-Status: awaiting approval
+Status: approved; implemented
 
 ## Intent
 

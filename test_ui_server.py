@@ -163,6 +163,46 @@ def test_undo_trims_plies_and_clears_resign():
     assert not s["is_game_over"] and s["result"] is None and s["result_reason"] is None
 
 
+def test_failed_new_game_keeps_previous_state():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    c.post("/api/move", json={"uci": "e2e4"})
+    r = c.post("/api/new_game", json={"mode": "human_vs_engine", "engine_id": "nope"})
+    assert r.status_code == 500
+    s = c.get("/api/state").get_json()
+    assert s["mode"] == "human_vs_human" and s["history"] == ["e2e4"]
+
+
+def test_invalid_fen_rejected():
+    c = client()
+    r = c.post("/api/new_game", json={"mode": "human_vs_human", "fen": "8/8/8/8/8/8/8/K7 w - - 0 1"})
+    assert r.status_code == 400 and r.get_json()["error"].startswith("invalid FEN")
+    assert c.get("/api/state").get_json()["has_game"] is False
+
+
+def test_illegal_move_rejected_state_unchanged():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    r = c.post("/api/move", json={"uci": "e2e5"})
+    assert r.status_code == 400
+    s = c.get("/api/state").get_json()
+    assert s["history"] == [] and s["turn"] == "w"
+
+
+def test_undo_human_vs_engine_pops_two():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w"})
+    c.post("/api/move", json={"uci": "e2e4"}); c.post("/api/engine_move")
+    c.post("/api/move", json={"uci": "d2d4"}); c.post("/api/engine_move")
+    s = c.post("/api/undo").get_json()
+    assert len(s["plies"]) == 2 and s["history"][0] == "e2e4" and s["turn"] == "w"
+
+
+def test_undo_after_promotion_restores_pawn():
+    fen = "8/4P3/8/8/8/8/8/k6K w - - 0 1"
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    assert c.post("/api/move", json={"uci": "e7e8q"}).get_json()["material"] == 9
+    s = c.post("/api/undo").get_json()
+    assert s["fen"] == fen and s["material"] == 1 and s["plies"] == []
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

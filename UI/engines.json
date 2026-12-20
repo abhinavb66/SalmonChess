@@ -1,7 +1,7 @@
 [
   {
     "id": "salmon",
-    "label": "SalmonChess",
+    "label": "Salmon",
     "type": "builtin",
     "script": "Salmon.py",
     "elo": 2000,
