@@ -1,48 +1,76 @@
 import * as api from "./api.js";
 import {createBoard} from "./board.js";
+import {renderPlay} from "./play.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
 const TABS = ["lobby", "play", "lab"];
 
-export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null};
+export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null};
 
-//per-tab render hooks; Tasks 6-8 fill these in
-export const renderers = {lobby() {}, play: renderPlay, lab() {}};
+//per-tab render hooks; Tasks 7-8 fill these in
+export const renderers = {lobby() {}, play: renderPlayTab, lab() {}};
 
-let board = null, boardKey = null, boardBusy = false, runningGen = null;
+let board = null, boardKey = null, creating = false, runningGen = null;
 
 //bumped whenever state is replaced by something other than a response to the current game (new game, undo, resign); in-flight responses from an older gen are dropped
 let gen = 0;
-export const bumpGen = () => ++gen;
+export const bumpGen = () => { app.thinking = null; app.moving = false; app.error = null; return ++gen; };
 
-function setStatus(msg) { document.getElementById("play-status").textContent = msg || ""; }
+const rerender = () => { if (current) renderers[current](); };
+const fail = (e, retry = false) => { app.error = {msg: e.message || String(e), retry}; rerender(); };
 
-//draw the live position and enable input only on a human's turn (Task 6 adds ply review)
-async function renderPlay() {
-  const st = app.state;
-  if (!st || !st.has_game || boardBusy) return;
-  boardBusy = true;
+//create/recreate the board when the piece set or theme changed, then hand over to play.js
+async function renderPlayTab() {
+  if (!app.state || !app.state.has_game) return;
+  if (creating) return; //the loop below re-checks settings and state when it finishes
+  creating = true;
   try {
-    const key = app.settings.pieces + "/" + app.settings.theme;
-    if (board && boardKey !== key) { board.destroy(); board = null; }
-    if (!board) { board = await createBoard(document.getElementById("board-play"), app.settings); boardKey = key; }
-    const orient = st.mode === "human_vs_engine" ? st.human_color : "w";
-    if (board.orientation() !== orient) board.setOrientation(orient);
-    await board.show(st.fen, st.last_move);
-    board.disableInput();
-    if (!st.is_game_over && st.is_human_turn) board.enableInput(st.legal_moves, st.turn, onHumanMove);
-  } finally { boardBusy = false; }
-  if (app.state !== st) renderPlay(); //state moved on while we were awaiting
+    while (!board || boardKey !== app.settings.pieces + "/" + app.settings.theme) {
+      const key = app.settings.pieces + "/" + app.settings.theme;
+      if (board) { board.destroy(); board = null; }
+      board = await createBoard(document.getElementById("board-play"), app.settings);
+      boardKey = key;
+    }
+  } catch (e) { board = null; app.error = {msg: e.message || String(e), retry: false}; document.getElementById("pl-side").textContent = app.error.msg; return; }
+  finally { creating = false; }
+  renderPlay(app, board, actions).catch((e) => fail(e));
 }
 
 async function onHumanMove(uci) {
   const g = gen;
+  app.moving = true;
+  setTimeout(() => board && board.disableInput(), 0); //after cm-chessboard finishes its own move handling
   try {
     const st = await api.move(uci);
     if (g !== gen) return;
-    setState(st); setStatus(""); runEngines();
-  } catch (e) { if (g === gen) { setStatus(e.message); renderPlay(); } }
+    app.moving = false; app.error = null;
+    setState(st); runEngines();
+  } catch (e) { if (g === gen) { app.moving = false; fail(e); } }
 }
+
+async function call(fn) {
+  bumpGen(); app.viewPly = null;
+  try { setState(await fn()); } catch (e) { fail(e); }
+  runEngines();
+}
+
+const actions = {
+  humanMove: onHumanMove,
+  undo: () => call(api.undo),
+  resign: () => call(api.resign),
+  flip() { app.flipped = !app.flipped; rerender(); },
+  newGame() { location.hash = "lobby"; },
+  rematch() {
+    const st = app.state, other = (c) => (c === "w" ? "b" : "w");
+    const eng = st.human_color === "w" ? st.engine_black_id : st.engine_white_id;
+    const setup = st.mode === "human_vs_engine" ? {mode: st.mode, human_color: other(st.human_color), engine_white_id: eng, engine_black_id: eng}
+      : st.mode === "engine_vs_engine" ? {mode: st.mode, engine_white_id: st.engine_black_id, engine_black_id: st.engine_white_id}
+      : {mode: st.mode};
+    startGame(setup).catch((e) => fail(e));
+  },
+  gotoPly(n) { app.viewPly = n; rerender(); },
+  retry() { app.error = null; rerender(); runEngines(); },
+};
 
 let current = null;
 
@@ -75,23 +103,26 @@ async function runEngines() {
   runningGen = g;
   try {
     while (g === gen && app.state.has_game && !app.state.is_game_over && !app.state.is_human_turn) {
-      app.thinking = app.state.turn;
+      app.thinking = app.state.turn; rerender();
       try {
         const st = await api.engineMove();
         if (g !== gen) break;
-        setState(st); setStatus("");
-      } catch (e) { if (g === gen) setStatus(e.message); break; }
-      finally { if (g === gen) app.thinking = null; }
+        app.thinking = null; app.error = null;
+        setState(st);
+      } catch (e) { if (g === gen) { app.thinking = null; fail(e, true); } break; }
       if (app.state.mode === "engine_vs_engine") await new Promise((r) => setTimeout(r, 350));
     }
   } finally { if (runningGen === g) runningGen = null; }
 }
 
 export async function startGame(setup) {
-  const payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs});
-  saveLastSetup(setup);
-  app.viewPly = null;
+  bumpGen(); //before the await: drop the old game's in-flight engine reply
+  let payload;
+  try { payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs}); }
+  catch (e) { runEngines(); throw e; }
   bumpGen();
+  saveLastSetup(setup);
+  app.viewPly = null; app.flipped = false;
   setState(payload);
   showTab("play");
   runEngines();
@@ -99,7 +130,7 @@ export async function startGame(setup) {
 
 async function init() {
   initSettingsDialog({
-    onChange(s) { app.settings = s; applyAppearance(); if (current) renderers[current](); },
+    onChange(s) { app.settings = s; applyAppearance(); rerender(); },
     onLoadFen(fen) {
       const last = loadLastSetup() || {mode: "human_vs_human"};
       startGame({...last, fen}).catch((e) => alert(e.message));
