@@ -71,10 +71,12 @@ and both are playable (and pit-able against each other) in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
-- `UI/` — Flask + chessboard.js web app driving the engines over UCI as
-  subprocesses (`UI/uci_client.py`). Per-side engine dropdowns (White/Black)
-  let Salmon and SalmonNNUE play each other. The UI keeps a `python-chess`
-  board and converts via FEN when calling `eval_board`.
+- `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
+  no build step) web app driving the engines over UCI as subprocesses
+  (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
+  each side's engine (Salmon vs SalmonNNUE, or Watch them fight). The server
+  keeps the `python-chess` game (per-ply SAN/material/eval swings, result
+  reasons) and converts via FEN when calling `eval_board`.
 
 ## Conventions
 
@@ -103,7 +105,7 @@ python3 Salmon.py
 python3 SalmonNNUE.py
 ```
 
-Run the web UI (per-side engine selection lives in the sidebar):
+Run the web UI (per-side engine selection lives in the Lobby):
 
 ```
 python3 UI/server.py
@@ -119,6 +121,7 @@ python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
 python3 test_uci.py       # UCI smoke test of both entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
+python3 test_ui_server.py   # web UI server (fake UCI client, no engines)
 ```
 
 Benchmarks: `bench_speed.py` (alpha-beta nps), `bench_mcts.py` (MCTS sims/s,
