@@ -210,6 +210,16 @@ Deferred follow-ups, roughly by impact per effort:
 - Repetition is a 2-fold-in-search heuristic (seeded from game history) in
   both engines rather than strict threefold.
 
+### Web UI
+- **Stream the bots' search over UCI `info` lines** so the UI's Lab tab can
+  show live engine thinking. Today both engines print only `bestmove`
+  (`common.run_uci_loop`), and the UI's eval is the separate classical
+  `eval_board`, not the bot's own opinion. Emit `info depth/score/nodes/nps/pv`
+  from `minimax.py`, and for SalmonNNUE per-candidate visit shares (Python
+  `nnue/mcts.py` and the Rust engine, kept parity-tested); then read them in
+  `UI/uci_client.py` and show them in the Lab ("bot is considering Nxe5 62%",
+  sims/s, best line).
+
 ### New engines
 - **A drawing engine that out-draws Drawfish** — a third engine tuned to
   steer games toward draws (for example, a contempt that rewards draws,
