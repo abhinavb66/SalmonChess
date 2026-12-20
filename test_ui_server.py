@@ -76,6 +76,67 @@ def test_promotion_with_explicit_piece():
     assert s["plies"][0]["san"] == "e8=N"
 
 
+def test_en_passant_captured_is_pawn():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert s["plies"][-1]["captured"] == "p" and s["plies"][-1]["san"] == "exd6"
+
+
+def test_threefold_is_claimed():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["g1f3", "g8f6", "f3g1", "f6g8"] * 2:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert s["is_game_over"] and s["result"] == "1/2-1/2"
+    assert s["result_reason"] == "threefold repetition"
+
+
+def test_checkmate_reason():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["f2f3", "e7e5", "g2g4", "d8h4"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert s["result"] == "0-1" and s["result_reason"] == "checkmate"
+
+
+def test_resign_human_vs_engine():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w",
+                                                "engine_black_id": "salmon_nnue"})
+    s = c.post("/api/resign").get_json()
+    assert s["is_game_over"] and s["result"] == "0-1" and s["result_reason"] == "resignation"
+
+
+def test_resign_human_vs_human_side_to_move():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    c.post("/api/move", json={"uci": "e2e4"})
+    s = c.post("/api/resign").get_json()
+    assert s["result"] == "1-0"
+
+
+def test_stop_engine_match():
+    c = client(); c.post("/api/new_game", json={"mode": "engine_vs_engine",
+                         "engine_white_id": "salmon", "engine_black_id": "salmon_nnue"})
+    s = c.post("/api/resign").get_json()
+    assert s["is_game_over"] and s["result"] == "*" and s["result_reason"] == "stopped"
+
+
+def test_no_moves_after_game_over():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w",
+                                                "engine_black_id": "salmon"})
+    c.post("/api/resign")
+    assert c.post("/api/move", json={"uci": "e2e4"}).status_code == 400
+    assert c.post("/api/engine_move").status_code == 400
+
+
+def test_undo_trims_plies_and_clears_resign():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "e4d5"]:
+        c.post("/api/move", json={"uci": u})
+    c.post("/api/resign")
+    s = c.post("/api/undo").get_json()
+    assert len(s["plies"]) == 2 and s["material"] == 0
+    assert not s["is_game_over"] and s["result"] is None and s["result_reason"] is None
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

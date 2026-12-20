@@ -52,8 +52,9 @@ def _new_state():
         "mode": "human_vs_engine",   # human_vs_engine | human_vs_human | engine_vs_engine
         "human_color": chess.WHITE,
         "history": [],               # UCI move strings
-        "plies": [],                 # per-move records, parallel to history
-        "has_game": False,           # true after the first /api/new_game
+        "plies": [],                 #per-move records, parallel to history
+        "has_game": False,           #true after the first /api/new_game
+        "resigned": None,            #None | "w" | "b" | "stopped"
         "start_fen": chess.STARTING_FEN,
         "engine_white": None,        # UCIClient or None
         "engine_black": None,        # UCIClient or None
@@ -144,19 +145,43 @@ def _is_human_turn():
     return board.turn == state["human_color"]
 
 
-def _result_string(board):
-    if not board.is_game_over():
-        return None
+_TERMINATIONS = {
+    chess.Termination.CHECKMATE: "checkmate",
+    chess.Termination.STALEMATE: "stalemate",
+    chess.Termination.INSUFFICIENT_MATERIAL: "insufficient material",
+    chess.Termination.SEVENTYFIVE_MOVES: "fifty-move rule",
+    chess.Termination.FIVEFOLD_REPETITION: "threefold repetition",
+}
+
+
+def _result():
+    """(result, reason) or (None, None). Draws are claimed on the current position
+    (not claim_draw=True, which also fires when a claim is merely available next move)."""
+    board = state["board"]
+    resigned = state["resigned"]
+    if resigned == "stopped":
+        return "*", "stopped"
+    if resigned:
+        return ("0-1" if resigned == "w" else "1-0"), "resignation"
     outcome = board.outcome()
-    if outcome is None:
-        return None
-    return outcome.result()
+    if outcome:
+        return outcome.result(), _TERMINATIONS[outcome.termination]
+    if board.is_repetition(3):
+        return "1/2-1/2", "threefold repetition"
+    if board.is_fifty_moves():
+        return "1/2-1/2", "fifty-move rule"
+    return None, None
+
+
+def _game_over():
+    return _result()[0] is not None
 
 
 def _state_payload():
     board = state["board"]
     last_move = state["history"][-1] if state["history"] else None
     start = chess.Board(state["start_fen"])
+    result, reason = _result()
     return {
         "fen": board.fen(),
         "turn": "w" if board.turn == chess.WHITE else "b",
@@ -165,8 +190,9 @@ def _state_payload():
         "engine_white_id": state["engine_white_id"],
         "engine_black_id": state["engine_black_id"],
         "is_check": board.is_check(),
-        "is_game_over": board.is_game_over(),
-        "result": _result_string(board),
+        "is_game_over": result is not None,
+        "result": result,
+        "result_reason": reason,
         "last_move": last_move,
         "history": list(state["history"]),
         "eval_cp": _eval_fen(board.fen()),
@@ -234,6 +260,7 @@ def api_new_game():
         state["engine_black_id"] = engine_black_id
         state["history"] = []
         state["plies"] = []
+        state["resigned"] = None
         state["has_game"] = True
         state["start_fen"] = state["board"].fen()
         state["movetime_ms"] = movetime_ms
@@ -253,6 +280,8 @@ def api_move():
 
     with _lock:
         board = state["board"]
+        if _game_over():
+            return jsonify({"error": "game is over"}), 400
         if state["mode"] == "engine_vs_engine":
             return jsonify({"error": "human moves not allowed in engine_vs_engine mode"}), 400
         if state["mode"] == "human_vs_engine" and board.turn != state["human_color"]:
@@ -282,8 +311,8 @@ def api_move():
 def api_engine_move():
     with _lock:
         board = state["board"]
-        if board.is_game_over():
-            return jsonify(_state_payload())
+        if _game_over():
+            return jsonify({"error": "game is over"}), 400
         engine = _engine_for_turn()
         if engine is None:
             return jsonify({"error": "no engine configured for this side"}), 400
@@ -309,6 +338,7 @@ def api_engine_move():
 def api_undo():
     with _lock:
         board = state["board"]
+        state["resigned"] = None
         if not state["history"]:
             return jsonify(_state_payload())
         pops = 2 if state["mode"] == "human_vs_engine" and len(state["history"]) >= 2 else 1
@@ -317,6 +347,19 @@ def api_undo():
                 board.pop()
                 state["history"].pop()
                 state["plies"].pop()
+        return jsonify(_state_payload())
+
+
+@app.route("/api/resign", methods=["POST"])
+def api_resign():
+    with _lock:
+        if not _game_over():
+            if state["mode"] == "engine_vs_engine":
+                state["resigned"] = "stopped"
+            elif state["mode"] == "human_vs_engine":
+                state["resigned"] = "w" if state["human_color"] == chess.WHITE else "b"
+            else:
+                state["resigned"] = "w" if state["board"].turn == chess.WHITE else "b"
         return jsonify(_state_payload())
 
 
