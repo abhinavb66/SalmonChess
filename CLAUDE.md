@@ -71,10 +71,12 @@ and both are playable (and pit-able against each other) in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
-- `UI/` — Flask + chessboard.js web app driving the engines over UCI as
-  subprocesses (`UI/uci_client.py`). Per-side engine dropdowns (White/Black)
-  let Salmon and SalmonNNUE play each other. The UI keeps a `python-chess`
-  board and converts via FEN when calling `eval_board`.
+- `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
+  no build step) web app driving the engines over UCI as subprocesses
+  (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
+  one opponent and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
+  keeps the `python-chess` game (per-ply SAN/material/eval swings, result
+  reasons) and converts via FEN when calling `eval_board`.
 
 ## Conventions
 
@@ -103,7 +105,7 @@ python3 Salmon.py
 python3 SalmonNNUE.py
 ```
 
-Run the web UI (per-side engine selection lives in the sidebar):
+Run the web UI (the Lobby picks your opponent and colour):
 
 ```
 python3 UI/server.py
@@ -119,6 +121,7 @@ python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
 python3 test_uci.py       # UCI smoke test of both entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
+python3 test_ui_server.py   # web UI server (fake UCI client, no engines)
 ```
 
 Benchmarks: `bench_speed.py` (alpha-beta nps), `bench_mcts.py` (MCTS sims/s,
@@ -209,6 +212,16 @@ Deferred follow-ups, roughly by impact per effort:
   same-colored-bishop (KBvKB) draws or KNN nuances python-chess handles.
 - Repetition is a 2-fold-in-search heuristic (seeded from game history) in
   both engines rather than strict threefold.
+
+### Web UI
+- **Stream the bots' search over UCI `info` lines** so the UI's Lab tab can
+  show live engine thinking. Today both engines print only `bestmove`
+  (`common.run_uci_loop`), and the UI's eval is the separate classical
+  `eval_board`, not the bot's own opinion. Emit `info depth/score/nodes/nps/pv`
+  from `minimax.py`, and for SalmonNNUE per-candidate visit shares (Python
+  `nnue/mcts.py` and the Rust engine, kept parity-tested); then read them in
+  `UI/uci_client.py` and show them in the Lab ("bot is considering Nxe5 62%",
+  sims/s, best line).
 
 ### New engines
 - **A drawing engine that out-draws Drawfish** — a third engine tuned to

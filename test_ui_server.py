@@ -1,0 +1,212 @@
+"""Tests for the Flask UI server state payload (fake engines, no subprocesses)."""
+
+import os
+import sys
+
+import chess
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "UI"))
+import server  # noqa: E402
+
+
+class FakeUCIClient:
+    def __init__(self, cmd=None):
+        self.cmd = cmd
+
+    def bestmove(self, board, movetime_ms=1000):
+        return sorted(m.uci() for m in board.legal_moves)[0]
+
+    def quit(self):
+        pass
+
+
+server.UCIClient = FakeUCIClient
+
+
+def client():
+    server.state.clear()
+    server.state.update(server._new_state())
+    return server.app.test_client()
+
+
+def test_has_game_flag():
+    c = client()
+    assert c.get("/api/state").get_json()["has_game"] is False
+    c.post("/api/new_game", json={"mode": "human_vs_human"})
+    assert c.get("/api/state").get_json()["has_game"] is True
+
+
+def test_plies_san_eval_capture():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "e4d5"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert [p["san"] for p in s["plies"]] == ["e4", "d5", "exd5"]
+    assert [p["captured"] for p in s["plies"]] == [None, None, "p"]
+    assert [p["color"] for p in s["plies"]] == ["w", "b", "w"]
+    assert s["plies"][-1]["fen_after"] == s["fen"]
+    assert all(isinstance(p["eval_cp_after"], int) for p in s["plies"])
+    assert all(p["think_ms"] is None for p in s["plies"])
+    assert s["material"] == 1
+    assert s["start_fen"] == chess.STARTING_FEN and s["start_fullmove"] == 1
+
+
+def test_engine_ply_records_think_ms():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "b",
+                                  "engine_white_id": "salmon"})
+    s = c.post("/api/engine_move").get_json()
+    assert len(s["plies"]) == 1 and isinstance(s["plies"][0]["think_ms"], int)
+
+
+def test_plies_from_fen_black_to_move():
+    fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 37"
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    s = c.post("/api/move", json={"uci": "e8d7"}).get_json()
+    assert s["start_turn"] == "b" and s["start_fullmove"] == 37
+    assert s["plies"][0]["san"] == "Kd7" and s["material"] == 1
+
+
+def test_promotion_with_explicit_piece():
+    fen = "8/4P3/8/8/8/8/8/k6K w - - 0 1"
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    s = c.post("/api/move", json={"uci": "e7e8n"}).get_json()
+    assert s["plies"][0]["san"] == "e8=N"
+
+
+def test_en_passant_captured_is_pawn():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert s["plies"][-1]["captured"] == "p" and s["plies"][-1]["san"] == "exd6"
+
+
+def test_threefold_is_claimed():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for i, u in enumerate(["g1f3", "g8f6", "f3g1", "f6g8"] * 2):
+        s = c.post("/api/move", json={"uci": u}).get_json()
+        if i == 6:
+            assert not s["is_game_over"]  #not claimed one move early
+    assert s["is_game_over"] and s["result"] == "1/2-1/2"
+    assert s["result_reason"] == "threefold repetition"
+
+
+def test_fifty_move_rule():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": "4k3/8/8/8/8/8/8/4K2R w - - 99 80"})
+    s = c.post("/api/move", json={"uci": "h1h2"}).get_json()
+    assert s["is_game_over"] and s["result"] == "1/2-1/2" and s["result_reason"] == "fifty-move rule"
+
+
+def test_swings_top3_by_abs_change():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "f1c4", "d5c4"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    sw = s["swings"]
+    assert len(sw) == 3 and sw[0]["san"] == "dxc4"
+    deltas = [abs(x["after_cp"] - x["before_cp"]) for x in sw]
+    assert deltas == sorted(deltas, reverse=True)
+
+
+def test_engines_metadata():
+    c = client()
+    es = {e["id"]: e for e in c.get("/api/engines").get_json()}
+    assert es["salmon"]["elo"] == 2000 and es["salmon_nnue"]["icon"] == "brain"
+    assert isinstance(es["salmon"]["tags"], list)
+
+
+def test_checkmate_reason():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["f2f3", "e7e5", "g2g4", "d8h4"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert s["result"] == "0-1" and s["result_reason"] == "checkmate"
+
+
+def test_resign_human_vs_engine():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w",
+                                                "engine_black_id": "salmon_nnue"})
+    s = c.post("/api/resign").get_json()
+    assert s["is_game_over"] and s["result"] == "0-1" and s["result_reason"] == "resignation"
+
+
+def test_resign_human_vs_human_side_to_move():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    c.post("/api/move", json={"uci": "e2e4"})
+    s = c.post("/api/resign").get_json()
+    assert s["result"] == "1-0"
+
+
+def test_stop_engine_match():
+    c = client(); c.post("/api/new_game", json={"mode": "engine_vs_engine",
+                         "engine_white_id": "salmon", "engine_black_id": "salmon_nnue"})
+    s = c.post("/api/resign").get_json()
+    assert s["is_game_over"] and s["result"] == "*" and s["result_reason"] == "stopped"
+
+
+def test_no_moves_after_game_over():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w",
+                                                "engine_black_id": "salmon"})
+    c.post("/api/resign")
+    assert c.post("/api/move", json={"uci": "e2e4"}).status_code == 400
+    assert c.post("/api/engine_move").status_code == 400
+
+
+def test_undo_trims_plies_and_clears_resign():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "e4d5"]:
+        c.post("/api/move", json={"uci": u})
+    c.post("/api/resign")
+    s = c.post("/api/undo").get_json()
+    assert len(s["plies"]) == 2 and s["material"] == 0
+    assert not s["is_game_over"] and s["result"] is None and s["result_reason"] is None
+
+
+def test_failed_new_game_keeps_previous_state():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    c.post("/api/move", json={"uci": "e2e4"})
+    r = c.post("/api/new_game", json={"mode": "human_vs_engine", "engine_id": "nope"})
+    assert r.status_code == 500
+    s = c.get("/api/state").get_json()
+    assert s["mode"] == "human_vs_human" and s["history"] == ["e2e4"]
+
+
+def test_invalid_fen_rejected():
+    c = client()
+    r = c.post("/api/new_game", json={"mode": "human_vs_human", "fen": "8/8/8/8/8/8/8/K7 w - - 0 1"})
+    assert r.status_code == 400 and r.get_json()["error"].startswith("invalid FEN")
+    assert c.get("/api/state").get_json()["has_game"] is False
+
+
+def test_illegal_move_rejected_state_unchanged():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    r = c.post("/api/move", json={"uci": "e2e5"})
+    assert r.status_code == 400
+    s = c.get("/api/state").get_json()
+    assert s["history"] == [] and s["turn"] == "w"
+
+
+def test_undo_human_vs_engine_pops_two():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "w"})
+    c.post("/api/move", json={"uci": "e2e4"}); c.post("/api/engine_move")
+    c.post("/api/move", json={"uci": "d2d4"}); c.post("/api/engine_move")
+    s = c.post("/api/undo").get_json()
+    assert len(s["plies"]) == 2 and s["history"][0] == "e2e4" and s["turn"] == "w"
+
+
+def test_undo_after_promotion_restores_pawn():
+    fen = "8/4P3/8/8/8/8/8/k6K w - - 0 1"
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    assert c.post("/api/move", json={"uci": "e7e8q"}).get_json()["material"] == 9
+    s = c.post("/api/undo").get_json()
+    assert s["fen"] == fen and s["material"] == 1 and s["plies"] == []
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items())
+             if n.startswith("test_") and callable(f)]
+    for name, fn in tests:
+        fn()
+        print(f"ok {name}")
+    print(f"{len(tests)} passed")

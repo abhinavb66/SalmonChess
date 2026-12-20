@@ -1,14 +1,30 @@
 [
   {
     "id": "salmon",
-    "label": "SalmonChess",
+    "label": "Salmon",
     "type": "builtin",
-    "script": "Salmon.py"
+    "script": "Salmon.py",
+    "elo": 2000,
+    "blurb": "Classical alpha-beta search with a hand-written evaluation.",
+    "tags": [
+      "alpha-beta",
+      "quiescence",
+      "piece-square tables"
+    ],
+    "icon": "fish"
   },
   {
     "id": "salmon_nnue",
     "label": "SalmonNNUE",
     "type": "builtin",
-    "script": "SalmonNNUE.py"
+    "script": "SalmonNNUE.py",
+    "elo": 2340,
+    "blurb": "A neural network guiding a Monte Carlo tree search, the strongest bot here.",
+    "tags": [
+      "NNUE",
+      "MCTS",
+      "Rust core"
+    ],
+    "icon": "brain"
   }
 ]
