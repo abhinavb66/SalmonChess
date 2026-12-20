@@ -1,0 +1,39 @@
+"""Which engines a diff touches, and the gauntlet job matrix (GITHUB_OUTPUT lines)."""
+import json
+import sys
+from fnmatch import fnmatch
+
+ENGINES = {
+    "salmon": {"script": "Salmon.py", "anchors": [1800, 2000, 2200]},
+    "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
+}
+GAMES_PER_JOB = 60  #games per (engine, ref, anchor) job
+
+_SHARED = ["gauntlet.py", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
+_PATHS = {
+    "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py"],
+    "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],
+}
+_EXCLUDE = {"nnue": ["nnue/training/*"]}
+
+def engines_touched(paths):
+    out = []
+    for eng in ENGINES:
+        pats = _PATHS[eng] + _SHARED
+        for p in paths:
+            if any(fnmatch(p, x) for x in _EXCLUDE.get(eng, [])):
+                continue
+            if any(fnmatch(p, x) for x in pats):
+                out.append(eng)
+                break
+    return out
+
+def gauntlet_matrix(engines):
+    return [{"engine": e, "ref": ref, "anchor": a, "script": ENGINES[e]["script"]}
+            for e in engines for ref in ("pr", "base") for a in ENGINES[e]["anchors"]]
+
+if __name__ == "__main__":
+    eng = engines_touched([l.strip() for l in sys.stdin if l.strip()])
+    print("engines=" + json.dumps(eng, separators=(",", ":")))
+    print("matrix=" + json.dumps(gauntlet_matrix(eng), separators=(",", ":")))
+    print("games=%d" % GAMES_PER_JOB)
