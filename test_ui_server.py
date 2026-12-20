@@ -1,0 +1,85 @@
+"""Tests for the Flask UI server state payload (fake engines, no subprocesses)."""
+
+import os
+import sys
+
+import chess
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "UI"))
+import server  # noqa: E402
+
+
+class FakeUCIClient:
+    def __init__(self, cmd=None):
+        self.cmd = cmd
+
+    def bestmove(self, board, movetime_ms=1000):
+        return sorted(m.uci() for m in board.legal_moves)[0]
+
+    def quit(self):
+        pass
+
+
+server.UCIClient = FakeUCIClient
+
+
+def client():
+    server.state.clear()
+    server.state.update(server._new_state())
+    return server.app.test_client()
+
+
+def test_has_game_flag():
+    c = client()
+    assert c.get("/api/state").get_json()["has_game"] is False
+    c.post("/api/new_game", json={"mode": "human_vs_human"})
+    assert c.get("/api/state").get_json()["has_game"] is True
+
+
+def test_plies_san_eval_capture():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "e4d5"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    assert [p["san"] for p in s["plies"]] == ["e4", "d5", "exd5"]
+    assert [p["captured"] for p in s["plies"]] == [None, None, "p"]
+    assert [p["color"] for p in s["plies"]] == ["w", "b", "w"]
+    assert s["plies"][-1]["fen_after"] == s["fen"]
+    assert all(isinstance(p["eval_cp_after"], int) for p in s["plies"])
+    assert all(p["think_ms"] is None for p in s["plies"])
+    assert s["material"] == 1
+    assert s["start_fen"] == chess.STARTING_FEN and s["start_fullmove"] == 1
+
+
+def test_engine_ply_records_think_ms():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "b",
+                                  "engine_white_id": "salmon"})
+    s = c.post("/api/engine_move").get_json()
+    assert len(s["plies"]) == 1 and isinstance(s["plies"][0]["think_ms"], int)
+
+
+def test_plies_from_fen_black_to_move():
+    fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 37"
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    s = c.post("/api/move", json={"uci": "e8d7"}).get_json()
+    assert s["start_turn"] == "b" and s["start_fullmove"] == 37
+    assert s["plies"][0]["san"] == "Kd7" and s["material"] == 1
+
+
+def test_promotion_with_explicit_piece():
+    fen = "8/4P3/8/8/8/8/8/k6K w - - 0 1"
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": fen})
+    s = c.post("/api/move", json={"uci": "e7e8n"}).get_json()
+    assert s["plies"][0]["san"] == "e8=N"
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items())
+             if n.startswith("test_") and callable(f)]
+    for name, fn in tests:
+        fn()
+        print(f"ok {name}")
+    print(f"{len(tests)} passed")

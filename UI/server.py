@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 import chess
 import cozy_chess as cc
@@ -45,17 +46,58 @@ def _cmd_for_engine(engine_id):
     raise ValueError(f"engine '{engine_id}' not found in engines.json")
 
 
-state = {
-    "board": chess.Board(),
-    "mode": "human_vs_engine",   # human_vs_engine | human_vs_human | engine_vs_engine
-    "human_color": chess.WHITE,
-    "history": [],               # UCI move strings
-    "engine_white": None,        # UCIClient or None
-    "engine_black": None,        # UCIClient or None
-    "engine_white_id": "salmon", # engine id playing White (when engine-driven)
-    "engine_black_id": "salmon", # engine id playing Black
-    "movetime_ms": 1000,
-}
+def _new_state():
+    return {
+        "board": chess.Board(),
+        "mode": "human_vs_engine",   # human_vs_engine | human_vs_human | engine_vs_engine
+        "human_color": chess.WHITE,
+        "history": [],               # UCI move strings
+        "plies": [],                 # per-move records, parallel to history
+        "has_game": False,           # true after the first /api/new_game
+        "start_fen": chess.STARTING_FEN,
+        "engine_white": None,        # UCIClient or None
+        "engine_black": None,        # UCIClient or None
+        "engine_white_id": "salmon", # engine id playing White (when engine-driven)
+        "engine_black_id": "salmon", # engine id playing Black
+        "movetime_ms": 1000,
+    }
+
+
+state = _new_state()
+
+PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+
+
+def _eval_fen(fen):
+    try:
+        #The UI keeps a python-chess board; eval works on cozy-chess boards.
+        return int(salmon_eval.eval_board(cc.Board.from_fen(fen)))
+    except Exception:
+        return 0
+
+
+def _material(board):
+    return sum(v * (len(board.pieces(pt, chess.WHITE)) - len(board.pieces(pt, chess.BLACK)))
+               for pt, v in PIECE_VALUES.items())
+
+
+def _push(move, think_ms):
+    """The only place a move is pushed: keeps history and plies in lockstep."""
+    board = state["board"]
+    san = board.san(move)
+    color = "w" if board.turn == chess.WHITE else "b"
+    if board.is_en_passant(move):
+        captured = "p"
+    else:
+        piece = board.piece_at(move.to_square)
+        captured = piece.symbol().lower() if piece else None
+    board.push(move)
+    state["history"].append(move.uci())
+    state["plies"].append({
+        "uci": move.uci(), "san": san, "fen_after": board.fen(),
+        "eval_cp_after": _eval_fen(board.fen()), "think_ms": think_ms,
+        "captured": captured, "color": color,
+    })
 
 
 def _shutdown_engines():
@@ -114,11 +156,7 @@ def _result_string(board):
 def _state_payload():
     board = state["board"]
     last_move = state["history"][-1] if state["history"] else None
-    try:
-        #The UI keeps a python-chess board; eval works on cozy-chess boards.
-        eval_cp = salmon_eval.eval_board(cc.Board.from_fen(board.fen()))
-    except Exception:
-        eval_cp = 0
+    start = chess.Board(state["start_fen"])
     return {
         "fen": board.fen(),
         "turn": "w" if board.turn == chess.WHITE else "b",
@@ -131,7 +169,14 @@ def _state_payload():
         "result": _result_string(board),
         "last_move": last_move,
         "history": list(state["history"]),
-        "eval_cp": eval_cp,
+        "eval_cp": _eval_fen(board.fen()),
+        "has_game": state["has_game"],
+        "start_fen": state["start_fen"],
+        "start_eval_cp": _eval_fen(state["start_fen"]),
+        "start_fullmove": start.fullmove_number,
+        "start_turn": "w" if start.turn == chess.WHITE else "b",
+        "plies": list(state["plies"]),
+        "material": _material(board),
         "is_human_turn": _is_human_turn(),
         "legal_moves": [m.uci() for m in board.legal_moves],
     }
@@ -188,6 +233,9 @@ def api_new_game():
         state["engine_white_id"] = engine_white_id
         state["engine_black_id"] = engine_black_id
         state["history"] = []
+        state["plies"] = []
+        state["has_game"] = True
+        state["start_fen"] = state["board"].fen()
         state["movetime_ms"] = movetime_ms
         try:
             _start_engines()
@@ -226,8 +274,7 @@ def api_move():
         if move not in board.legal_moves:
             return jsonify({"error": f"illegal move: {uci}"}), 400
 
-        board.push(move)
-        state["history"].append(move.uci())
+        _push(move, None)
         return jsonify(_state_payload())
 
 
@@ -241,7 +288,9 @@ def api_engine_move():
         if engine is None:
             return jsonify({"error": "no engine configured for this side"}), 400
         try:
+            t0 = time.perf_counter()
             uci = engine.bestmove(board, movetime_ms=state["movetime_ms"])
+            think_ms = int((time.perf_counter() - t0) * 1000)
         except Exception as e:
             return jsonify({"error": f"engine error: {e}"}), 500
         if not uci or uci == "0000":
@@ -252,8 +301,7 @@ def api_engine_move():
             return jsonify({"error": f"engine returned invalid UCI: {uci}"}), 500
         if move not in board.legal_moves:
             return jsonify({"error": f"engine returned illegal move: {uci}"}), 500
-        board.push(move)
-        state["history"].append(move.uci())
+        _push(move, think_ms)
         return jsonify(_state_payload())
 
 
@@ -268,6 +316,7 @@ def api_undo():
             if state["history"]:
                 board.pop()
                 state["history"].pop()
+                state["plies"].pop()
         return jsonify(_state_payload())
 
 
