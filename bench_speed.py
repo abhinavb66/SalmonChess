@@ -42,3 +42,25 @@ t = time.monotonic()
 minimax.bestMove(b, depth=64, time=2.0)
 el = time.monotonic() - t
 print(f"--- 2s budget from startpos ---\nnodes={minimax.nodes}  ({minimax.nodes / el:.0f} nps)")
+
+#SalmonPure: the same two blocks over alpha-beta + the NNUE value head.
+import SalmonNNUE
+from nnue import alphabeta
+from nnue.network import Accumulator
+
+net = SalmonNNUE._load_net()
+print("--- SalmonPure ---")
+print("--- fixed depth 5 ---")
+for label, board in POSITIONS:
+    alphabeta.reset()
+    acc = Accumulator.from_board(net, board)
+    t = time.monotonic()
+    alphabeta.negamax(board, acc, net, 5, -INF, INF, 0, delta=True, use_tt=True)
+    el = time.monotonic() - t
+    print(f"{label:10s} nodes={alphabeta.nodes:>8d}  time={el:6.2f}s  nps={alphabeta.nodes / el:>8.0f}")
+
+alphabeta.reset()
+t = time.monotonic()
+alphabeta.bestMove(cc.Board(), depth=64, time=2.0, net=net)
+el = time.monotonic() - t
+print(f"--- 2s budget from startpos ---\nnodes={alphabeta.nodes}  ({alphabeta.nodes / el:.0f} nps)")
