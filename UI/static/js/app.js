@@ -1,4 +1,5 @@
 import * as api from "./api.js";
+import {createBoard} from "./board.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
 const TABS = ["lobby", "play", "lab"];
@@ -6,7 +7,34 @@ const TABS = ["lobby", "play", "lab"];
 export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null};
 
 //per-tab render hooks; Tasks 6-8 fill these in
-export const renderers = {lobby() {}, play() {}, lab() {}};
+export const renderers = {lobby() {}, play: renderPlay, lab() {}};
+
+let board = null, boardKey = null, boardBusy = false, running = false;
+
+function setStatus(msg) { document.getElementById("play-status").textContent = msg || ""; }
+
+//draw the live position and enable input only on a human's turn (Task 6 adds ply review)
+async function renderPlay() {
+  const st = app.state;
+  if (!st || !st.has_game || boardBusy) return;
+  boardBusy = true;
+  try {
+    const key = app.settings.pieces + "/" + app.settings.theme;
+    if (board && boardKey !== key) { board.destroy(); board = null; }
+    if (!board) { board = await createBoard(document.getElementById("board-play"), app.settings); boardKey = key; }
+    const orient = st.mode === "human_vs_engine" ? st.human_color : "w";
+    if (board.orientation() !== orient) board.setOrientation(orient);
+    await board.show(st.fen, st.last_move);
+    board.disableInput();
+    if (!st.is_game_over && st.is_human_turn) board.enableInput(st.legal_moves, st.turn, onHumanMove);
+  } finally { boardBusy = false; }
+  if (app.state !== st) renderPlay(); //state moved on while we were awaiting
+}
+
+async function onHumanMove(uci) {
+  try { setState(await api.move(uci)); setStatus(""); runEngines(); }
+  catch (e) { setStatus(e.message); renderPlay(); }
+}
 
 let current = null;
 
@@ -32,12 +60,26 @@ function applyAppearance() {
   document.body.dataset.theme = app.settings.theme;
 }
 
-function runEngines() {} //Task 5 replaces this with the engine loop
+//single-flight loop: play engine moves until it is a human's turn or the game ends
+async function runEngines() {
+  if (running) return;
+  running = true;
+  try {
+    while (app.state.has_game && !app.state.is_game_over && !app.state.is_human_turn) {
+      app.thinking = app.state.turn;
+      try { setState(await api.engineMove()); setStatus(""); }
+      catch (e) { setStatus(e.message); break; }
+      finally { app.thinking = null; }
+      if (app.state.mode === "engine_vs_engine") await new Promise((r) => setTimeout(r, 350));
+    }
+  } finally { running = false; }
+}
 
 export async function startGame(setup) {
+  const payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs});
   saveLastSetup(setup);
-  setState(await api.newGame({...setup, movetime_ms: app.settings.movetimeMs}));
   app.viewPly = null;
+  setState(payload);
   showTab("play");
   runEngines();
 }

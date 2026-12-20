@@ -27,3 +27,5 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end}
   main{padding:12px}
 }
 .load-error{max-width:480px;margin:40px auto;display:flex;flex-direction:column;gap:12px;align-items:flex-start}.load-error p{margin:0}
+.board{width:min(100%,calc(100vh - 140px),640px);margin:0 auto}
+#play-status{text-align:center;color:#f2846b;min-height:1em}
