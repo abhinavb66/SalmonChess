@@ -16,12 +16,21 @@ _TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)"}
 def load_gauntlet(results_dir):
     out = {}
     for name in sorted(os.listdir(results_dir)):
+        try:
+            engine, ref, anchor = name[:-len(".jsonl")].rsplit("-", 2)
+            anchor = int(anchor)
+        except ValueError:
+            continue  #stray file
         if not name.endswith(".jsonl"):
             continue
-        engine, ref, anchor = name[:-len(".jsonl")].rsplit("-", 2)
+        scores = []
         with open(os.path.join(results_dir, name)) as f:
-            scores = [json.loads(l)["score"] for l in f if l.strip()]
-        out.setdefault((engine, ref), {})[int(anchor)] = scores
+            for l in f:
+                try:
+                    scores.append(float(json.loads(l)["score"]))
+                except (ValueError, KeyError, TypeError):
+                    pass  #truncated or malformed line counts as unplayed
+        out.setdefault((engine, ref), {})[anchor] = scores
     return out
 
 def _elo(by_anchor):
@@ -72,7 +81,7 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
                   "| Speed (%s) | %s | %s | %s |" % (
                       "nps" if eng == "salmon" else "sims/s", _k(b["pr"].get(bkey)),
                       _k(b["base"].get(bkey)), _pct(b["pr"].get(bkey), b["base"].get(bkey))),
-                  "", ]
+                  ""]
         for ref, label in _REFS:
             lines.append("%s per anchor: %s  " % (label, " · ".join(
                 "%d %d/%d" % (a, sum(data[ref].get(a, [])), len(data[ref].get(a, [])))
@@ -88,7 +97,8 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
 def _load_json(path):
     try:
         with open(path) as f:
-            return json.load(f)
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
     except (OSError, TypeError, ValueError):
         return {}
 
