@@ -2,72 +2,61 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SalmonChess</title>
-<link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+<link rel="stylesheet" href="https://unpkg.com/cm-chessboard@8.12.12/assets/chessboard.css">
+<link rel="stylesheet" href="https://unpkg.com/cm-chessboard@8.12.12/assets/extensions/markers/markers.css">
+<link rel="stylesheet" href="https://unpkg.com/cm-chessboard@8.12.12/assets/extensions/arrows/arrows.css">
+<link rel="stylesheet" href="https://unpkg.com/cm-chessboard@8.12.12/assets/extensions/promotion-dialog/promotion-dialog.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-<div class="layout">
-  <div class="board-wrap">
-    <div id="board"></div>
-    <div id="status" class="status"></div>
-  </div>
-  <div class="sidebar">
-    <h1>SalmonChess</h1>
+<header>
+  <div class="logo"><i class="ti ti-fish"></i><span>SalmonChess</span></div>
+  <nav>
+    <a href="#lobby" data-tab="lobby">Lobby</a>
+    <a href="#play" data-tab="play">Play</a>
+    <a href="#lab" data-tab="lab">Lab</a>
+  </nav>
+  <div class="spacer"></div>
+  <button id="gear" class="iconbtn" aria-label="Settings"><i class="ti ti-settings"></i></button>
+</header>
 
-    <div class="panel">
-      <label>Mode
-        <select id="mode">
-          <option value="human_vs_engine">Human vs Engine</option>
-          <option value="human_vs_human">Human vs Human</option>
-          <option value="engine_vs_engine">Engine vs Engine</option>
-        </select>
-      </label>
-      <label>Your side
-        <select id="human-color">
-          <option value="w">White</option>
-          <option value="b">Black</option>
-        </select>
-      </label>
-      <label>Engine movetime (ms)
-        <input id="movetime" type="number" value="1000" min="100" step="100">
-      </label>
-      <label>White engine
-        <select id="engine-white"></select>
-      </label>
-      <label>Black engine
-        <select id="engine-black"></select>
-      </label>
-      <button id="new-game">New Game</button>
+<main id="lobby"></main>
+<main id="play"></main>
+<main id="lab"></main>
+
+<dialog id="settings">
+  <form method="dialog" class="card">
+    <h2>Settings</h2>
+    <label>Bot move time (ms)
+      <input id="set-movetime" type="number" min="100" step="100">
+    </label>
+    <label>Piece set
+      <select id="set-pieces">
+        <option value="standard">Standard</option>
+        <option value="staunty">Staunty</option>
+      </select>
+    </label>
+    <label>Board theme
+      <select id="set-theme">
+        <option value="default">Default</option>
+        <option value="green">Green</option>
+        <option value="blue">Blue</option>
+        <option value="chess-club">Chess club</option>
+      </select>
+    </label>
+    <label>Load position (FEN)
+      <input id="set-fen" type="text" placeholder="paste FEN...">
+    </label>
+    <div class="row">
+      <button type="button" id="set-load-fen" class="btn">Load position</button>
+      <button class="btn primary">Close</button>
     </div>
+  </form>
+</dialog>
 
-    <div class="panel">
-      <label>FEN
-        <input id="fen-input" type="text" placeholder="paste FEN to load...">
-      </label>
-      <button id="load-fen">Load FEN</button>
-    </div>
-
-    <div class="panel">
-      <label>Piece set
-        <select id="piece-theme"></select>
-      </label>
-    </div>
-
-    <div class="panel">
-      <div class="eval-label">Eval: <span id="eval-number">+0.00</span></div>
-      <div class="eval-bar"><div id="eval-fill" class="eval-fill"></div></div>
-    </div>
-
-    <div class="panel">
-      <h3>Moves</h3>
-      <ol id="move-list"></ol>
-    </div>
-  </div>
-</div>
-
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-<script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>
