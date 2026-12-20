@@ -154,7 +154,11 @@ bench and `report` passes quickly. Both engines play at 1 s/move (Stockfish
 a middlegame move, so ~5x fewer games would fit in the ~1 hour budget. The
 catch: Salmon's CI rating is not on the `nets/README.md` depth-6 scale — read
 it against the `main` baseline in the same report. Rerun from the Actions tab
-(re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`).
+(re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`;
+dispatch runs post no PR comment, only the run summary). Speed is 3 reps per
+tree, alternating PR/`main`, reported as median (min–max). `ci/bench.py`
+imports engine internals, so a PR that changes that API may not bench on
+`main`: that shows as "n/a (bench incompatible)" and does not fail `report`.
 
 ### Building the Rust engine (optional, speeds up SalmonNNUE ~30x)
 

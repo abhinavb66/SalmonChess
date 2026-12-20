@@ -52,7 +52,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
         with:
           workspaces: rust
       - run: pip install -r requirements.txt maturin
@@ -94,7 +94,7 @@ jobs:
           cache: pip
       - run: sudo apt-get update && sudo apt-get install -y stockfish
       - run: pip install -r requirements.txt -r engine/requirements.txt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
         if: matrix.engine == 'nnue'
         with:
           workspaces: engine/rust
@@ -141,7 +141,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
         if: contains(fromJSON(needs.changes.outputs.engines), 'nnue')
         with:
           workspaces: |
@@ -164,7 +164,13 @@ jobs:
               "$py" -m pip install "$root"/rust/target/wheels/*.whl
               "$py" -c "import salmon_nnue_rs"
             fi
-            "$py" ci/bench.py --root "$root" --engines "$engines" --out "bench-$ref.json"
+          done
+          #alternate PR/base one rep at a time so runner drift hits both sides
+          for rep in 1 2 3; do
+            venv-pr/bin/python ci/bench.py --root . --engines "$engines" --reps 1 --out "bench-pr-$rep.json"
+            #bench.py imports engine internals, so a PR changing that API may break it on main: non-fatal
+            venv-base/bin/python ci/bench.py --root base --engines "$engines" --reps 1 --out "bench-base-$rep.json" \
+              || { echo "::warning::bench.py failed on the base tree"; echo '{}' > "bench-base-$rep.json"; }
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -217,15 +223,22 @@ jobs:
         run: |
           #with no engines report.py prints "No engine changes" and passes
           status=0
-          python ci/report.py --engines "$ENGINES" --results results \
-            --bench-pr bench/bench-pr.json --bench-base bench/bench-base.json \
+          python ci/report.py --engines "$ENGINES" --results results --bench-dir bench \
             --sha "$SHA" --out report.md || status=$?
+          if [ ! -f report.md ]; then
+            printf '<!-- engine-ci-report -->\n**Report failed to render — see the run log**\n' > report.md
+            status=1
+          fi
+          #flag upstream failures in the comment itself so it never looks clean on a red check
+          for job in "gauntlet:$GAUNTLET" "bench:$BENCH"; do
+            case "${job#*:}" in failure|cancelled)
+              printf '\n**Failed: upstream job %s %s**\n' "${job%%:*}" "${job#*:}" >> report.md
+              status=1 ;;
+            esac
+          done
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           #post before failing so the comment always reflects this run; forks get a read-only token
           if [ "$SAME_REPO" = true ]; then
             gh pr comment "$PR" --body-file report.md --edit-last --create-if-none
           fi
-          for r in "$GAUNTLET" "$BENCH"; do
-            case "$r" in failure|cancelled) echo "an upstream job $r"; status=1 ;; esac
-          done
           exit $status

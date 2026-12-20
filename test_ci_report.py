@@ -9,32 +9,55 @@ def _scores(n, wins):  #n games, `wins` of them won, rest lost
 def test_render_full_report():
     g = {("salmon", "pr"): {a: _scores(4, 2) for a in (1800, 2000, 2200)},
          ("salmon", "base"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
-    bench = {"pr": {"salmon": {"nps": 40800.0, "nodes": 123}, "cpu": "X"},
-             "base": {"salmon": {"nps": 40000.0, "nodes": 123}, "cpu": "X"}}
+    bench = {"pr": [{"salmon": {"nps": v, "nodes": 123}, "cpu": "X"} for v in (40800.0, 40700.0, 40900.0)],
+             "base": [{"salmon": {"nps": v, "nodes": 123}, "cpu": "X"} for v in (40000.0, 39900.0, 40100.0)]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
     assert ok
     assert md.startswith("<!-- engine-ci-report -->")
     assert "### Salmon" in md and "SalmonNNUE" not in md
-    assert "unchanged" in md and "+2%" in md
-    assert "Games: 24/24" in md
+    assert "unchanged" in md and "+2%" in md and "within noise" not in md
+    assert "40.8k (40.7–40.9k)" in md and "40.0k (39.9–40.1k)" in md  #median (min–max)
+    assert "Games: 24/24" in md and "Runner: X" in md
+
+def test_speed_within_noise():
+    g = {("salmon", ref): {a: _scores(4, 2) for a in (1800, 2000, 2200)} for ref in ("pr", "base")}
+    bench = {"pr": [{"salmon": {"nps": v, "nodes": 1}} for v in (52000.0, 60000.0, 73000.0)],
+             "base": [{"salmon": {"nps": v, "nodes": 1}} for v in (55000.0, 56000.0, 57000.0)]}
+    md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
+    assert ok and "+7% (within noise)" in md  #|60k-56k| < PR spread 21k
+
+def test_base_bench_missing_passes():
+    g = {("salmon", ref): {a: _scores(4, 2) for a in (1800, 2000, 2200)} for ref in ("pr", "base")}
+    bench = {"pr": [{"salmon": {"nps": 1000.0, "nodes": 1}}], "base": [{}, {}]}
+    md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
+    assert ok and "n/a (bench incompatible)" in md and "Failed" not in md
 
 def test_short_games_fail():
     g = {("salmon", "pr"): {1800: _scores(3, 1), 2000: _scores(4, 2), 2200: _scores(4, 2)},
          ("salmon", "base"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
-    bench = {"pr": {"salmon": {"nps": 1.0, "nodes": 1}}, "base": {"salmon": {"nps": 1.0, "nodes": 2}}}
+    bench = {"pr": [{"salmon": {"nps": 1.0, "nodes": 1}}], "base": [{"salmon": {"nps": 1.0, "nodes": 2}}]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
     assert not ok
     assert "Games: 23/24" in md
     assert "changed (main 2 → PR 1)" in md
 
 def test_no_engines_passes():
-    md, ok = report.render([], {}, {"pr": {}, "base": {}}, 4, "abc1234")
+    md, ok = report.render([], {}, {"pr": [], "base": []}, 4, "abc1234")
     assert ok and "No engine changes" in md
 
 def test_missing_ref_renders_and_fails():
     g = {("salmon", "pr"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
-    md, ok = report.render(["salmon"], g, {"pr": {}, "base": {}}, 4, "abc1234")
+    md, ok = report.render(["salmon"], g, {"pr": [], "base": []}, 4, "abc1234")
     assert not ok and "n/a" in md and "Games: 12/24" in md
+
+def test_load_bench_groups_reps_by_ref():
+    with tempfile.TemporaryDirectory() as d:
+        for name, body in (("bench-pr-1.json", '{"cpu": "X"}'), ("bench-pr-2.json", '{"cpu": "Y"}'),
+                           ("bench-base-1.json", "{}"), ("bench-base-2.json", "not json"),
+                           ("bench-other-1.json", "{}"), ("notes.json", "{}")):
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
+        assert report.load_bench(d) == {"pr": [{"cpu": "X"}, {"cpu": "Y"}], "base": [{}, {}]}
 
 def test_load_gauntlet_reads_filenames():
     with tempfile.TemporaryDirectory() as d:
@@ -52,12 +75,13 @@ def test_load_gauntlet_skips_bad_lines_and_names():
 
 def test_render_nnue():
     g = {(("nnue", ref)): {a: _scores(2, 1) for a in (2100, 2300, 2500)} for ref in ("pr", "base")}
-    bench = {"pr": {"nnue": {"sims_per_s": 50000.0, "signature": "b"}, "cpu": "X"},
-             "base": {"nnue": {"sims_per_s": 40000.0, "signature": "a"}, "cpu": "X"}}
+    g[("nnue", "pr")][2100] = [1.0, 0.5]  #a draw keeps its half point
+    bench = {"pr": [{"nnue": {"sims_per_s": 50000.0, "signature": "b"}, "cpu": "X"}],
+             "base": [{"nnue": {"sims_per_s": 40000.0, "signature": "a"}, "cpu": "X"}]}
     md, ok = report.render(["nnue"], g, bench, 2, "abc1234")
     assert ok and "### SalmonNNUE (Rust, 1 s/move)" in md and "### Salmon (" not in md
     assert "+25%" in md and "50.0k" in md and "changed (main a → PR b)" in md
-    assert "2500 1/2" in md and "Games: 12/12" in md
+    assert "2500 1/2" in md and "2100 1.5/2" in md and "Games: 12/12" in md
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

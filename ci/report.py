@@ -1,8 +1,10 @@
 """Render the engine CI PR comment and decide pass/fail."""
 import argparse
+import glob
 import json
 import math
 import os
+import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,6 +13,7 @@ from ci import matrix  # noqa: E402
 
 MARKER = "<!-- engine-ci-report -->"
 _REFS = (("pr", "PR"), ("base", "main"))
+#"1 s/move" mirrors GAUNTLET_SALMON_TIME in .github/workflows/engine-ci.yml
 _TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)"}
 
 def load_gauntlet(results_dir):
@@ -46,6 +49,20 @@ def _pct(pr, base):
 def _k(v):
     return "n/a" if v is None else "%.1fk" % (v / 1000)
 
+#(median, min, max) of one ref's bench reps, or None
+def _spread(reps, key):
+    v = [r[key] for r in reps if r.get(key)]
+    return (statistics.median(v), min(v), max(v)) if v else None
+
+def _fmt_speed(s):
+    return "n/a" if s is None else "%s (%.1f–%.1fk)" % (_k(s[0]), s[1] / 1000, s[2] / 1000)
+
+def _speed_diff(pr, base):
+    if pr is None or base is None:
+        return "n/a"
+    noise = abs(pr[0] - base[0]) < max(pr[2] - pr[1], base[2] - base[1])
+    return _pct(pr[0], base[0]) + (" (within noise)" if noise else "")
+
 def _same(pr, base):
     if pr is None or base is None:
         return "n/a"
@@ -72,27 +89,40 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
             diff = "%+d (95%% CI %+d..%+d)" % (round(d), round(d - ci), round(d + ci))
         else:
             diff = "n/a"
-        b = {ref: bench.get(ref, {}).get(eng) or {} for ref, _ in _REFS}
+        reps = {ref: [r[eng] for r in bench.get(ref, []) if r.get(eng)] for ref, _ in _REFS}
         bkey, bname = ("nps", "nodes") if eng == "salmon" else ("sims_per_s", "signature")
-        ok = ok and all(b[ref] for ref, _ in _REFS)
+        #main missing means bench.py can't drive main's engine API (workflow writes {}): not a failure
+        ok = ok and bool(reps["pr"])
+        sp = {ref: _spread(reps[ref], bkey) for ref, _ in _REFS}
+        det = {ref: reps[ref][0].get(bname) if reps[ref] else None for ref, _ in _REFS}  #same every rep
+        base_speed = _fmt_speed(sp["base"]) if reps["base"] else "n/a (bench incompatible)"
         lines += ["### " + _TITLE[eng], "",
                   "| | PR | main | diff |", "|---|---|---|---|",
                   "| Elo vs Stockfish | %s | %s | %s |" % (_fmt_elo(pr), _fmt_elo(base), diff),
-                  "| Speed (%s) | %s | %s | %s |" % (
-                      "nps" if eng == "salmon" else "sims/s", _k(b["pr"].get(bkey)),
-                      _k(b["base"].get(bkey)), _pct(b["pr"].get(bkey), b["base"].get(bkey))),
+                  "| Speed (%s, median (min–max)) | %s | %s | %s |" % (
+                      "nps" if eng == "salmon" else "sims/s", _fmt_speed(sp["pr"]),
+                      base_speed, _speed_diff(sp["pr"], sp["base"])),
                   ""]
         for ref, label in _REFS:
             lines.append("%s per anchor: %s  " % (label, " · ".join(
-                "%d %d/%d" % (a, sum(data[ref].get(a, [])), len(data[ref].get(a, [])))
+                "%d %g/%d" % (a, sum(data[ref].get(a, [])), len(data[ref].get(a, [])))
                 for a in anchors)))
         what = "Fixed-depth-5 node count" if eng == "salmon" else "Fixed-sims signature"
-        lines += ["", "%s: %s" % (what, _same(b["pr"].get(bname), b["base"].get(bname))), ""]
-    cpu = bench.get("pr", {}).get("cpu") or bench.get("base", {}).get("cpu") or "unknown"
+        lines += ["", "%s: %s" % (what, _same(det["pr"], det["base"])), ""]
+    cpu = next((r["cpu"] for ref, _ in _REFS for r in bench.get(ref, []) if r.get("cpu")), "unknown")
     lines.append("Games: %d/%d played. Runner: %s." % (played, planned, cpu))
     if not ok:
-        lines.append("\n**Failed: games short of plan or benchmark data missing.**")
+        lines.append("\n**Failed: games short of plan or PR benchmark data missing.**")
     return "\n".join(lines) + "\n", ok
+
+#{"pr": [rep, ...], "base": [...]} from bench-<ref>-<rep>.json files
+def load_bench(bench_dir):
+    out = {ref: [] for ref, _ in _REFS}
+    for path in sorted(glob.glob(os.path.join(bench_dir, "bench-*-*.json"))):
+        ref = os.path.basename(path).split("-")[1]
+        if ref in out:
+            out[ref].append(_load_json(path))
+    return out
 
 def _load_json(path):
     try:
@@ -106,13 +136,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--engines", required=True)
     ap.add_argument("--results", required=True)
-    ap.add_argument("--bench-pr")
-    ap.add_argument("--bench-base")
+    ap.add_argument("--bench-dir", default=".")
     ap.add_argument("--sha", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     g = load_gauntlet(a.results) if os.path.isdir(a.results) else {}
-    bench = {"pr": _load_json(a.bench_pr), "base": _load_json(a.bench_base)}
+    bench = load_bench(a.bench_dir)
     md, ok = render(json.loads(a.engines), g, bench, matrix.GAMES_PER_JOB, a.sha)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(md)

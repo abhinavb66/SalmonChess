@@ -1,9 +1,10 @@
 #Speed benchmark + search signature as JSON, for the engine CI report.
-#Run: python ci/bench.py --root <checkout> --engines salmon,nnue --out bench.json
+#Run: python ci/bench.py --root <checkout> --engines salmon,nnue [--reps 3] --out bench.json
 #Imports engine modules from --root only (not bench_speed/bench_mcts: they run
 #at import time and the base checkout's copies may differ).
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -15,6 +16,7 @@ import time
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=".")
 ap.add_argument("--engines", default="salmon,nnue")
+ap.add_argument("--reps", type=int, default=3)
 ap.add_argument("--out", required=True)
 args = ap.parse_args()
 engines = args.engines.split(",")
@@ -23,7 +25,7 @@ sys.path.insert(0, os.path.abspath(args.root))
 import cozy_chess as cc
 
 FENS = [None, "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1"]
-REPS = 3
+REPS = args.reps
 
 
 def boards():
@@ -72,8 +74,11 @@ def bench_nnue():
             rust_engine.bestMove(b, time=math.inf, engine=engine, max_sims=20000)
             t += time.perf_counter() - t0
         rates.append(2 * 20000 / t)
-    sig = rust_engine.bestMove(cc.Board(), time=math.inf, engine=engine, max_sims=2000)
-    return {"sims_per_s": statistics.median(rates), "signature": str(sig)}
+    sig = str(rust_engine.bestMove(cc.Board(), time=math.inf, engine=engine, max_sims=2000))
+    if hasattr(engine, "root_stats"):  #older trees: best move alone
+        visits = sorted((u, v) for u, v, _ in engine.root_stats(cc.Board().fen(), [], 2000))
+        sig += " " + hashlib.sha1(repr(visits).encode()).hexdigest()[:8]
+    return {"sims_per_s": statistics.median(rates), "signature": sig}
 
 
 out = {"cpu": cpu()}
