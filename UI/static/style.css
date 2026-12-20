@@ -63,3 +63,19 @@ aside>.btn{flex:0 0 auto}
   aside{width:min(560px,calc(100vw - 24px))}
   .boardcol{width:min(560px,calc(100vw - 24px))}
 }
+/* lobby */
+.err{color:var(--bad);font-size:13px}.err:empty{display:none}
+.hero{text-align:center;margin:24px 0 28px}.hero h1{margin:0 0 6px;font-size:28px}.hero p{margin:0;color:var(--muted)}
+.bots{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;max-width:920px;margin:0 auto}
+.bot{padding:20px;display:flex;flex-direction:column;gap:12px}
+.bot .top{display:flex;gap:12px;align-items:center}
+.bot .av{width:52px;height:52px;border-radius:14px;font-size:28px}
+.bot h2{margin:0;font-size:18px}.bot .elo{color:var(--muted);font-size:13px}
+.bot p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{font-size:12px;padding:3px 8px;border-radius:999px;background:#2a3038;color:var(--muted)}
+.seg{display:flex;background:#2a3038;border-radius:8px;padding:3px}.seg button{flex:1;border:0;background:none;font:inherit;cursor:pointer;text-align:center;padding:6px;font-size:13px;border-radius:6px;color:var(--muted)}.seg button.on{background:var(--panel);color:var(--text)}
+.bot.watch{border-style:dashed;justify-content:center;align-items:center;text-align:center}
+.bot.watch .av{background:#2b313a;color:var(--text)}
+.bot.watch .btn{padding:8px 18px}
+.lobbyerr{max-width:920px;margin:16px auto 0}
+.lobbyfoot{max-width:920px;margin:20px auto 0;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}.lobbyfoot a{color:var(--muted)}

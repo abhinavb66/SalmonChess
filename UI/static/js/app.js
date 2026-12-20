@@ -1,14 +1,15 @@
 import * as api from "./api.js";
 import {createBoard} from "./board.js";
 import {renderPlay} from "./play.js";
+import {renderLobby} from "./lobby.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
 const TABS = ["lobby", "play", "lab"];
 
 export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null};
 
-//per-tab render hooks; Tasks 7-8 fill these in
-export const renderers = {lobby() {}, play: renderPlayTab, lab() {}};
+//per-tab render hooks; Task 8 fills in lab
+export const renderers = {lobby: () => renderLobby(app, {startGame}), play: renderPlayTab, lab() {}};
 
 let board = null, boardKey = null, creating = false, runningGen = null;
 
@@ -139,8 +140,8 @@ async function init() {
   initSettingsDialog({
     onChange(s) { app.settings = s; applyAppearance(); rerender(); },
     onLoadFen(fen) {
-      const last = loadLastSetup() || {mode: "human_vs_human"};
-      startGame({...last, fen}).catch((e) => alert(e.message));
+      const last = loadLastSetup() || {mode: "human_vs_engine", human_color: "w", engine_white_id: "salmon_nnue", engine_black_id: "salmon_nnue"};
+      return startGame({...last, fen}); //settings.js shows a rejection inline
     },
   });
   applyAppearance();
