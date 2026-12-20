@@ -5,7 +5,7 @@ in Python.
 
 ## Overview
 
-SalmonChess ships two UCI engines over cozy-chess boards (`cozy-chess` is a
+SalmonChess ships three UCI engines over cozy-chess boards (`cozy-chess` is a
 fast native move generator; `python-chess` is kept for the tests as a
 correctness oracle, for the web UI, and for the training pipeline):
 
@@ -15,8 +15,20 @@ correctness oracle, for the web UI, and for the training pipeline):
   a Monte Carlo Tree Search (an Lc0-shaped search with an NNUE-style net).
   Ships a Rust hot loop (`rust/`) that the engine prefers when built, with a
   pure-Python fallback so the repo works without a Rust toolchain.
+- **SalmonPure** (`SalmonPure.py`) — the "pure NNUE" shape: classical-style
+  alpha-beta search (negamax, quiescence, TT, killers/history) scoring
+  leaves with SalmonNNUE's value head via an incremental accumulator; no
+  policy head, no tree. Pure Python/NumPy. Measured at 1 s/move (small
+  samples, wide CIs): ~1959 Elo vs Stockfish UCI_Elo anchors (16 games);
+  h2h 1.5/6 vs Salmon (~-190 Elo) and 4/6 vs SalmonNNUE (~+120 Elo), but
+  that last run had no Rust extension, so SalmonNNUE was its Python MCTS on
+  the same v3 net: a like-for-like Python search comparison, not a match
+  against the Rust SalmonNNUE (~2336 Elo). Speed: ~33-39k nps at fixed
+  depth 5 (~0.6x classical Salmon's 57-65k), 64k vs 90k nodes in 2 s. So
+  at Python speeds alpha-beta seems to extract more from this net than
+  ~3k sims/s of MCTS, yet still loses to the hand-written eval.
 
-Both speak UCI on stdin/stdout through the shared front end in `common.py`,
+All three speak UCI on stdin/stdout through the shared front end in `common.py`,
 and both are playable (and pit-able against each other) in the local web UI.
 
 ## Architecture
@@ -71,6 +83,12 @@ and both are playable (and pit-able against each other) in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
+- `SalmonPure.py` / `nnue/alphabeta.py` - thin entry point binding
+  `run_uci_loop` to `alphabeta.bestMove`; the search mirrors `minimax.py`
+  (shared constants/helpers imported from it, own TT/killer/history state)
+  but evaluates leaves with `Net.eval_cp` (side-to-move relative, so no
+  `_sign`) and threads an `Accumulator` down the tree. Uses the same net
+  loading as SalmonNNUE (`SalmonNNUE._load_net`).
 - `UI/` — Flask + chessboard.js web app driving the engines over UCI as
   subprocesses (`UI/uci_client.py`). Per-side engine dropdowns (White/Black)
   let Salmon and SalmonNNUE play each other. The UI keeps a `python-chess`
@@ -101,6 +119,7 @@ Run an engine directly (speaks UCI on stdin/stdout):
 ```
 python3 Salmon.py
 python3 SalmonNNUE.py
+python3 SalmonPure.py
 ```
 
 Run the web UI (per-side engine selection lives in the sidebar):
@@ -117,6 +136,7 @@ python3 test_eval.py
 python3 test_minimax.py
 python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
+python3 test_alphabeta.py  # NNUE alpha-beta (SalmonPure) vs un-pruned reference
 python3 test_uci.py       # UCI smoke test of both entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
 ```
@@ -198,6 +218,17 @@ Deferred follow-ups, roughly by impact per effort:
   experiments; measure each net with the gauntlet before committing it.
 - **Underpromotion policy cells** (promotions currently share one from-to
   cell) and Dirichlet noise if self-play training is ever added.
+
+### SalmonPure
+- **Rust port of the alpha-beta search** reusing `rust/src/net.rs` int8
+  inference + accumulator, the order-of-magnitude speedup; makes h2h
+  against the Rust SalmonNNUE fair.
+- **Value-only net trained for alpha-beta** (no policy head; deeper labels
+  or a WDL-blended target).
+- **Policy-only player** (top policy move, no search), ~10 lines; shows
+  what the policy head knows alone.
+- **Policy-head move ordering** in alpha-beta (no longer "pure", but
+  measures how much of MCTS's edge is the priors).
 
 ### Evaluation & search features (classical engine strength)
 - Richer evaluation: king safety, pawn structure, mobility, passed pawns.
