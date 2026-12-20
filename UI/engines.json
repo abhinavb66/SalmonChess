@@ -1,20 +1,44 @@
 [
   {
     "id": "salmon",
-    "label": "SalmonChess",
+    "label": "Salmon",
     "type": "builtin",
-    "script": "Salmon.py"
+    "script": "Salmon.py",
+    "elo": 2000,
+    "blurb": "Classical alpha-beta search with a hand-written evaluation.",
+    "tags": [
+      "alpha-beta",
+      "quiescence",
+      "piece-square tables"
+    ],
+    "icon": "fish"
   },
   {
     "id": "salmon_nnue",
     "label": "SalmonNNUE",
     "type": "builtin",
-    "script": "SalmonNNUE.py"
+    "script": "SalmonNNUE.py",
+    "elo": 2340,
+    "blurb": "A neural network guiding a Monte Carlo tree search, the strongest bot here.",
+    "tags": [
+      "NNUE",
+      "MCTS",
+      "Rust core"
+    ],
+    "icon": "brain"
   },
   {
     "id": "salmon_pure",
-    "label": "SalmonPure (alpha-beta NNUE)",
+    "label": "SalmonPure",
     "type": "builtin",
-    "script": "SalmonPure.py"
+    "script": "SalmonPure.py",
+    "elo": 1960,
+    "blurb": "Alpha-beta search scored by SalmonNNUE's network, no tree search or policy: a Stockfish-shaped NNUE engine.",
+    "tags": [
+      "alpha-beta",
+      "NNUE eval",
+      "incremental accumulator"
+    ],
+    "icon": "binary-tree"
   }
 ]
