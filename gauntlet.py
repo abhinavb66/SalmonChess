@@ -166,7 +166,11 @@ def run():
         p.join()
     report()
     #A crashed worker or missing games must fail the run (CI relies on this).
-    if any(p.exitcode != 0 for p in procs) or shortfall(_completed_counts(), ANCHORS, GAMES_PER_ANCHOR) > 0:
+    bad = [p.exitcode for p in procs if p.exitcode != 0]
+    short = shortfall(_completed_counts(), ANCHORS, GAMES_PER_ANCHOR)
+    if bad or short > 0:
+        print(f"gauntlet failed: worker exit codes {bad}, {short} games short of plan",
+              file=sys.stderr)
         sys.exit(1)
 
 
