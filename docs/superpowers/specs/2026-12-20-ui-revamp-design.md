@@ -173,8 +173,10 @@ All in `UI/server.py`; engine code untouched.
   reason "stopped" (*my call*: no side resigned, so no winner); Rematch is
   still offered. New game / undo clear it.
 - Draws are claimed automatically at threefold repetition and the fifty-move
-  rule, in all modes: `is_game_over(claim_draw=True)` / `outcome(claim_draw=True)`,
-  as `gauntlet.py` already does (*my call*; today the server only stops at
+  rule, in all modes, when the current position is a threefold repetition or
+  the fifty-move count is reached (not python-chess `claim_draw=True`, which
+  ends the game one move early when a repetition is merely available); same
+  intent as `gauntlet.py` (*my call*; today the server only stops at
   fivefold / 75 moves, so engine-vs-engine games can shuffle for a long time).
 - `result_reason`: checkmate, stalemate, insufficient material, fifty-move,
   threefold repetition, resignation, stopped.
