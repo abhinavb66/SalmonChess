@@ -30,7 +30,13 @@ export function renderLobby(app, {startGame}) {
     <div class="lobbyerr err" role="alert">${esc(error)}</div>
     <div class="lobbyfoot"><i class="ti ti-clock"></i> Bot thinks ${s.movetimeMs / 1000}s per move · <i class="ti ti-chess"></i> Piece set: ${esc(s.pieces)}
       <a href="#" class="setlink" style="margin-left:auto">Change in settings</a></div>`;
-  const go = (setup) => { error = ""; startGame(setup).catch((e) => { error = e.message || String(e); el.querySelector(".lobbyerr").textContent = error; }); };
+  const go = (setup) => {
+    if (el.classList.contains("busy")) return; //one start at a time
+    error = ""; el.querySelector(".lobbyerr").textContent = "";
+    el.classList.add("busy"); el.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    startGame(setup).catch((e) => { error = e.message || String(e); el.querySelector(".lobbyerr").textContent = error; })
+      .finally(() => { el.classList.remove("busy"); el.querySelectorAll("button").forEach((b) => { b.disabled = false; }); });
+  };
   el.onclick = (ev) => {
     const t = ev.target.closest("button, a");
     if (!t) return;

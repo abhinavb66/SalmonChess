@@ -34,11 +34,13 @@ export function initSettingsDialog({onChange, onLoadFen}) {
   [mt, pieces, theme].forEach((el) => el.addEventListener("change", change));
   document.getElementById("gear").addEventListener("click", () => { fill(); document.getElementById("set-err").textContent = ""; dlg.showModal(); });
   const err = document.getElementById("set-err");
+  let loading = false;
   const load = async () => {
     const v = fen.value.trim();
-    if (!v) return;
-    err.textContent = "";
+    if (!v || loading) return;
+    loading = true; err.textContent = "";
     try { await onLoadFen(v); dlg.close(); } catch (e) { err.textContent = e.message || String(e); }
+    finally { loading = false; }
   };
   document.getElementById("set-load-fen").addEventListener("click", load);
   fen.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load(); } });
