@@ -177,11 +177,23 @@ def _game_over():
     return _result()[0] is not None
 
 
+def _swings(plies, start_eval_cp):
+    """Top 3 plies by absolute eval change; sorted() is stable so ties keep game order."""
+    out = []
+    before = start_eval_cp
+    for i, p in enumerate(plies):
+        after = p["eval_cp_after"]
+        out.append({"ply": i, "san": p["san"], "before_cp": before, "after_cp": after})
+        before = after
+    return sorted(out, key=lambda x: -abs(x["after_cp"] - x["before_cp"]))[:3]
+
+
 def _state_payload():
     board = state["board"]
     last_move = state["history"][-1] if state["history"] else None
     start = chess.Board(state["start_fen"])
     result, reason = _result()
+    start_eval = _eval_fen(state["start_fen"])
     return {
         "fen": board.fen(),
         "turn": "w" if board.turn == chess.WHITE else "b",
@@ -198,10 +210,11 @@ def _state_payload():
         "eval_cp": _eval_fen(board.fen()),
         "has_game": state["has_game"],
         "start_fen": state["start_fen"],
-        "start_eval_cp": _eval_fen(state["start_fen"]),
+        "start_eval_cp": start_eval,
         "start_fullmove": start.fullmove_number,
         "start_turn": "w" if start.turn == chess.WHITE else "b",
         "plies": list(state["plies"]),
+        "swings": _swings(state["plies"], start_eval),
         "material": _material(board),
         "is_human_turn": _is_human_turn(),
         "legal_moves": [m.uci() for m in board.legal_moves],
@@ -218,7 +231,8 @@ def api_engines():
     """Return the list of available engines from engines.json."""
     try:
         engines = _load_engines()
-        return jsonify([{"id": e["id"], "label": e["label"]} for e in engines])
+        return jsonify([{k: e[k] for k in ("id", "label", "elo", "blurb", "tags", "icon") if k in e}
+                         for e in engines])
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

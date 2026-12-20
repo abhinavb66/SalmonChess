@@ -85,10 +85,36 @@ def test_en_passant_captured_is_pawn():
 
 def test_threefold_is_claimed():
     c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
-    for u in ["g1f3", "g8f6", "f3g1", "f6g8"] * 2:
+    for i, u in enumerate(["g1f3", "g8f6", "f3g1", "f6g8"] * 2):
         s = c.post("/api/move", json={"uci": u}).get_json()
+        if i == 6:
+            assert not s["is_game_over"]  #not claimed one move early
     assert s["is_game_over"] and s["result"] == "1/2-1/2"
     assert s["result_reason"] == "threefold repetition"
+
+
+def test_fifty_move_rule():
+    c = client()
+    c.post("/api/new_game", json={"mode": "human_vs_human", "fen": "4k3/8/8/8/8/8/8/4K2R w - - 99 80"})
+    s = c.post("/api/move", json={"uci": "h1h2"}).get_json()
+    assert s["is_game_over"] and s["result"] == "1/2-1/2" and s["result_reason"] == "fifty-move rule"
+
+
+def test_swings_top3_by_abs_change():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    for u in ["e2e4", "d7d5", "f1c4", "d5c4"]:
+        s = c.post("/api/move", json={"uci": u}).get_json()
+    sw = s["swings"]
+    assert len(sw) == 3 and sw[0]["san"] == "dxc4"
+    deltas = [abs(x["after_cp"] - x["before_cp"]) for x in sw]
+    assert deltas == sorted(deltas, reverse=True)
+
+
+def test_engines_metadata():
+    c = client()
+    es = {e["id"]: e for e in c.get("/api/engines").get_json()}
+    assert es["salmon"]["elo"] == 2000 and es["salmon_nnue"]["icon"] == "brain"
+    assert isinstance(es["salmon"]["tags"], list)
 
 
 def test_checkmate_reason():
