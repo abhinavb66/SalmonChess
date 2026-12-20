@@ -10,5 +10,11 @@
     "label": "SalmonNNUE",
     "type": "builtin",
     "script": "SalmonNNUE.py"
+  },
+  {
+    "id": "salmon_pure",
+    "label": "SalmonPure (alpha-beta NNUE)",
+    "type": "builtin",
+    "script": "SalmonPure.py"
   }
 ]

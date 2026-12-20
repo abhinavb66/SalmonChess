@@ -3,6 +3,8 @@
 #All tests use a fixed-seed random net -- no trained artifact required.
 
 import copy
+import math
+import time
 
 import cozy_chess as cc
 
@@ -132,6 +134,47 @@ def test_scores_stay_below_mate():
     alphabeta.reset()
     score = alphabeta.negamax(board, Accumulator.from_board(net2, board), net2, 2, -INF, INF)
     assert abs(score) < minimax.MATE_THRESHOLD, score
+
+
+def test_returns_legal_move():
+    board = cc.Board()
+    mv = alphabeta.bestMove(board, depth=2, time=math.inf, net=NET)
+    assert mv in {to_uci(board, m) for m in board.generate_moves()}, mv
+
+
+def test_no_legal_moves_returns_null():
+    assert alphabeta.bestMove(cc.Board.from_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"),
+                              depth=2, time=math.inf, net=NET) == "0000"
+
+
+def test_does_not_mutate_board():
+    board = cc.Board()
+    h, fen = board.hash(), str(board)
+    alphabeta.bestMove(board, depth=2, time=math.inf, net=NET)
+    assert board.hash() == h and str(board) == fen
+
+
+def test_repetition_is_drawn():
+    board = cc.Board()
+    alphabeta.reset()
+    acc = Accumulator.from_board(NET, board)
+    assert alphabeta.negamax(board, acc, NET, 2, -INF, INF, seen={board.hash()}) == 0
+
+
+def test_respects_time_budget():
+    board = cc.Board()
+    t0 = time.monotonic()
+    mv = alphabeta.bestMove(board, depth=64, time=0.05, net=NET)
+    assert time.monotonic() - t0 < 0.5
+    assert mv in {to_uci(board, m) for m in board.generate_moves()}, mv
+
+
+def test_requires_net():
+    try:
+        alphabeta.bestMove(cc.Board())
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError")
 
 
 if __name__ == "__main__":

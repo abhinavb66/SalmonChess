@@ -10,8 +10,12 @@
 #imported from minimax; the mutable TT/killer/history state is this module's own.
 
 import copy
+import math
 import time as _time
 
+from common import to_uci
+import minimax
+from nnue.network import Accumulator
 from minimax import (MATE, MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
                      _MAX_PLY, _Timeout, _is_capture, _mvv_lva, _victim_value,
                      _evaluate_terminal, _tt_store_score, _tt_load_score)
@@ -210,3 +214,32 @@ def search_root(board, acc, net, depth, deadline=None, pv_move=None, seen=None):
     finally:
         seen.discard(h)
     return best_move, best_score
+
+
+def bestMove(board, depth=64, time=minimax.default_movetime, history=None, net=None):
+    if net is None:
+        raise ValueError("alphabeta.bestMove requires a net")
+    reset()
+    legal = list(board.generate_moves())
+    if not legal:
+        return "0000"
+
+    base_seen = set(history) if history else set()
+    deadline = None if time == math.inf else _time.monotonic() + max(0.0, time)
+    acc = Accumulator.from_board(net, board)
+    best_move = legal[0]
+    pv_move = None
+
+    for d in range(1, depth + 1):
+        try:
+            move, score = search_root(board, acc, net, d, deadline, pv_move, set(base_seen))
+        except _Timeout:
+            break                       #discard the incomplete depth, keep last best
+        best_move = move
+        pv_move = move
+        if abs(score) >= MATE_THRESHOLD:
+            break                       #forced mate found, no need to search deeper
+        if deadline is not None and _time.monotonic() >= deadline:
+            break
+
+    return to_uci(board, best_move)
