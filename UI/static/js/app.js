@@ -52,9 +52,27 @@ async function init() {
   });
   applyAppearance();
   window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
-  [app.state, app.engines] = await Promise.all([api.getState(), api.getEngines()]);
+  boot();
+}
+
+async function boot() {
+  try {
+    [app.state, app.engines] = await Promise.all([api.getState(), api.getEngines()]);
+  } catch (e) {
+    showLoadError(e);
+    return;
+  }
   const h = location.hash.slice(1);
   showTab(h || (app.state.has_game ? "play" : "lobby"));
+}
+
+//server down/500: show the lobby section with a message and a Retry button
+function showLoadError(e) {
+  TABS.forEach((t) => document.getElementById(t).classList.toggle("on", t === "lobby"));
+  const el = document.getElementById("lobby");
+  el.innerHTML = `<div class="card load-error"><p>Couldn't reach the SalmonChess server. Is <code>python UI/server.py</code> running?</p><p class="note"></p><button class="btn primary">Retry</button></div>`;
+  el.querySelector(".note").textContent = e.message;
+  el.querySelector("button").addEventListener("click", () => { el.innerHTML = ""; boot(); });
 }
 
 init();
