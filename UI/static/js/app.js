@@ -9,7 +9,11 @@ export const app = {state: null, engines: [], settings: loadSettings(), viewPly:
 //per-tab render hooks; Tasks 6-8 fill these in
 export const renderers = {lobby() {}, play: renderPlay, lab() {}};
 
-let board = null, boardKey = null, boardBusy = false, running = false;
+let board = null, boardKey = null, boardBusy = false, runningGen = null;
+
+//bumped whenever state is replaced by something other than a response to the current game (new game, undo, resign); in-flight responses from an older gen are dropped
+let gen = 0;
+export const bumpGen = () => ++gen;
 
 function setStatus(msg) { document.getElementById("play-status").textContent = msg || ""; }
 
@@ -32,8 +36,12 @@ async function renderPlay() {
 }
 
 async function onHumanMove(uci) {
-  try { setState(await api.move(uci)); setStatus(""); runEngines(); }
-  catch (e) { setStatus(e.message); renderPlay(); }
+  const g = gen;
+  try {
+    const st = await api.move(uci);
+    if (g !== gen) return;
+    setState(st); setStatus(""); runEngines();
+  } catch (e) { if (g === gen) { setStatus(e.message); renderPlay(); } }
 }
 
 let current = null;
@@ -62,23 +70,28 @@ function applyAppearance() {
 
 //single-flight loop: play engine moves until it is a human's turn or the game ends
 async function runEngines() {
-  if (running) return;
-  running = true;
+  const g = gen;
+  if (runningGen === g) return;
+  runningGen = g;
   try {
-    while (app.state.has_game && !app.state.is_game_over && !app.state.is_human_turn) {
+    while (g === gen && app.state.has_game && !app.state.is_game_over && !app.state.is_human_turn) {
       app.thinking = app.state.turn;
-      try { setState(await api.engineMove()); setStatus(""); }
-      catch (e) { setStatus(e.message); break; }
-      finally { app.thinking = null; }
+      try {
+        const st = await api.engineMove();
+        if (g !== gen) break;
+        setState(st); setStatus("");
+      } catch (e) { if (g === gen) setStatus(e.message); break; }
+      finally { if (g === gen) app.thinking = null; }
       if (app.state.mode === "engine_vs_engine") await new Promise((r) => setTimeout(r, 350));
     }
-  } finally { running = false; }
+  } finally { if (runningGen === g) runningGen = null; }
 }
 
 export async function startGame(setup) {
   const payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs});
   saveLastSetup(setup);
   app.viewPly = null;
+  bumpGen();
   setState(payload);
   showTab("play");
   runEngines();
@@ -106,6 +119,7 @@ async function boot() {
   }
   const h = location.hash.slice(1);
   showTab(h || (app.state.has_game ? "play" : "lobby"));
+  runEngines(); //resume after a reload with a bot to move
 }
 
 //server down/500: show the lobby section with a message and a Retry button
