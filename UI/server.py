@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 import chess
 import cozy_chess as cc
@@ -45,17 +46,59 @@ def _cmd_for_engine(engine_id):
     raise ValueError(f"engine '{engine_id}' not found in engines.json")
 
 
-state = {
-    "board": chess.Board(),
-    "mode": "human_vs_engine",   # human_vs_engine | human_vs_human | engine_vs_engine
-    "human_color": chess.WHITE,
-    "history": [],               # UCI move strings
-    "engine_white": None,        # UCIClient or None
-    "engine_black": None,        # UCIClient or None
-    "engine_white_id": "salmon", # engine id playing White (when engine-driven)
-    "engine_black_id": "salmon", # engine id playing Black
-    "movetime_ms": 1000,
-}
+def _new_state():
+    return {
+        "board": chess.Board(),
+        "mode": "human_vs_engine",   # human_vs_engine | human_vs_human | engine_vs_engine
+        "human_color": chess.WHITE,
+        "history": [],               # UCI move strings
+        "plies": [],                 #per-move records, parallel to history
+        "has_game": False,           #true after the first /api/new_game
+        "resigned": None,            #None | "w" | "b" | "stopped"
+        "start_fen": chess.STARTING_FEN,
+        "engine_white": None,        # UCIClient or None
+        "engine_black": None,        # UCIClient or None
+        "engine_white_id": "salmon", # engine id playing White (when engine-driven)
+        "engine_black_id": "salmon", # engine id playing Black
+        "movetime_ms": 1000,
+    }
+
+
+state = _new_state()
+
+PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+
+
+def _eval_fen(fen):
+    try:
+        #The UI keeps a python-chess board; eval works on cozy-chess boards.
+        return int(salmon_eval.eval_board(cc.Board.from_fen(fen)))
+    except Exception:
+        return 0
+
+
+def _material(board):
+    return sum(v * (len(board.pieces(pt, chess.WHITE)) - len(board.pieces(pt, chess.BLACK)))
+               for pt, v in PIECE_VALUES.items())
+
+
+def _push(move, think_ms):
+    """The only place a move is pushed: keeps history and plies in lockstep."""
+    board = state["board"]
+    san = board.san(move)
+    color = "w" if board.turn == chess.WHITE else "b"
+    if board.is_en_passant(move):
+        captured = "p"
+    else:
+        piece = board.piece_at(move.to_square)
+        captured = piece.symbol().lower() if piece else None
+    board.push(move)
+    state["history"].append(move.uci())
+    state["plies"].append({
+        "uci": move.uci(), "san": san, "fen_after": board.fen(),
+        "eval_cp_after": _eval_fen(board.fen()), "think_ms": think_ms,
+        "captured": captured, "color": color,
+    })
 
 
 def _shutdown_engines():
@@ -69,20 +112,24 @@ def _shutdown_engines():
             state[key] = None
 
 
-def _start_engines():
-    """Spawn whichever engine subprocesses the current mode needs, each side
-    from its own configured engine id."""
-    _shutdown_engines()
-    mode = state["mode"]
-    if mode == "human_vs_engine":
-        engine_color = chess.BLACK if state["human_color"] == chess.WHITE else chess.WHITE
-        if engine_color == chess.WHITE:
-            state["engine_white"] = UCIClient(cmd=_cmd_for_engine(state["engine_white_id"]))
-        else:
-            state["engine_black"] = UCIClient(cmd=_cmd_for_engine(state["engine_black_id"]))
-    elif mode == "engine_vs_engine":
-        state["engine_white"] = UCIClient(cmd=_cmd_for_engine(state["engine_white_id"]))
-        state["engine_black"] = UCIClient(cmd=_cmd_for_engine(state["engine_black_id"]))
+def _spawn_engines(mode, human_color, white_id, black_id):
+    """Spawn whichever engine subprocesses the mode needs (white, black); on failure
+    the ones already started are quit and the error propagates."""
+    want_w = mode == "engine_vs_engine" or (mode == "human_vs_engine" and human_color == chess.BLACK)
+    want_b = mode == "engine_vs_engine" or (mode == "human_vs_engine" and human_color == chess.WHITE)
+    made = []
+    try:
+        for want, eid in ((want_w, white_id), (want_b, black_id)):
+            made.append(UCIClient(cmd=_cmd_for_engine(eid)) if want else None)
+    except Exception:
+        for c in made:
+            if c is not None:
+                try:
+                    c.quit()
+                except Exception:
+                    pass
+        raise
+    return made
 
 
 def _engine_for_turn():
@@ -102,23 +149,55 @@ def _is_human_turn():
     return board.turn == state["human_color"]
 
 
-def _result_string(board):
-    if not board.is_game_over():
-        return None
+_TERMINATIONS = {
+    chess.Termination.CHECKMATE: "checkmate",
+    chess.Termination.STALEMATE: "stalemate",
+    chess.Termination.INSUFFICIENT_MATERIAL: "insufficient material",
+    chess.Termination.SEVENTYFIVE_MOVES: "fifty-move rule",
+    chess.Termination.FIVEFOLD_REPETITION: "threefold repetition",
+}
+
+
+def _result():
+    """(result, reason) or (None, None). Draws are claimed on the current position
+    (not claim_draw=True, which also fires when a claim is merely available next move)."""
+    board = state["board"]
+    resigned = state["resigned"]
+    if resigned == "stopped":
+        return "*", "stopped"
+    if resigned:
+        return ("0-1" if resigned == "w" else "1-0"), "resignation"
     outcome = board.outcome()
-    if outcome is None:
-        return None
-    return outcome.result()
+    if outcome:
+        return outcome.result(), _TERMINATIONS[outcome.termination]
+    if board.is_repetition(3):
+        return "1/2-1/2", "threefold repetition"
+    if board.is_fifty_moves():
+        return "1/2-1/2", "fifty-move rule"
+    return None, None
+
+
+def _game_over():
+    return _result()[0] is not None
+
+
+def _swings(plies, start_eval_cp):
+    """Top 3 plies by absolute eval change; sorted() is stable so ties keep game order."""
+    out = []
+    before = start_eval_cp
+    for i, p in enumerate(plies):
+        after = p["eval_cp_after"]
+        out.append({"ply": i, "san": p["san"], "before_cp": before, "after_cp": after})
+        before = after
+    return sorted(out, key=lambda x: -abs(x["after_cp"] - x["before_cp"]))[:3]
 
 
 def _state_payload():
     board = state["board"]
     last_move = state["history"][-1] if state["history"] else None
-    try:
-        #The UI keeps a python-chess board; eval works on cozy-chess boards.
-        eval_cp = salmon_eval.eval_board(cc.Board.from_fen(board.fen()))
-    except Exception:
-        eval_cp = 0
+    start = chess.Board(state["start_fen"])
+    result, reason = _result()
+    start_eval = _eval_fen(state["start_fen"])
     return {
         "fen": board.fen(),
         "turn": "w" if board.turn == chess.WHITE else "b",
@@ -127,11 +206,20 @@ def _state_payload():
         "engine_white_id": state["engine_white_id"],
         "engine_black_id": state["engine_black_id"],
         "is_check": board.is_check(),
-        "is_game_over": board.is_game_over(),
-        "result": _result_string(board),
+        "is_game_over": result is not None,
+        "result": result,
+        "result_reason": reason,
         "last_move": last_move,
         "history": list(state["history"]),
-        "eval_cp": eval_cp,
+        "eval_cp": _eval_fen(board.fen()),
+        "has_game": state["has_game"],
+        "start_fen": state["start_fen"],
+        "start_eval_cp": start_eval,
+        "start_fullmove": start.fullmove_number,
+        "start_turn": "w" if start.turn == chess.WHITE else "b",
+        "plies": list(state["plies"]),
+        "swings": _swings(state["plies"], start_eval),
+        "material": _material(board),
         "is_human_turn": _is_human_turn(),
         "legal_moves": [m.uci() for m in board.legal_moves],
     }
@@ -147,7 +235,8 @@ def api_engines():
     """Return the list of available engines from engines.json."""
     try:
         engines = _load_engines()
-        return jsonify([{"id": e["id"], "label": e["label"]} for e in engines])
+        return jsonify([{k: e[k] for k in ("id", "label", "elo", "blurb", "tags", "icon") if k in e}
+                         for e in engines])
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -176,23 +265,31 @@ def api_new_game():
         return jsonify({"error": f"unknown mode: {mode}"}), 400
 
     with _lock:
-        if fen:
-            try:
-                state["board"] = chess.Board(fen)
-            except ValueError as e:
-                return jsonify({"error": f"invalid FEN: {e}"}), 400
-        else:
-            state["board"] = chess.Board()
+        try:
+            board = chess.Board(fen) if fen else chess.Board()
+        except ValueError as e:
+            return jsonify({"error": f"invalid FEN: {e}"}), 400
+        if not board.is_valid():
+            return jsonify({"error": f"invalid FEN: {board.status().name}"}), 400
+        human_color = chess.WHITE if human_color_str == "w" else chess.BLACK
+        #Spawn first: a failure leaves the previous game untouched.
+        try:
+            white, black = _spawn_engines(mode, human_color, engine_white_id, engine_black_id)
+        except Exception as e:
+            return jsonify({"error": f"failed to start engine: {e}"}), 500
+        _shutdown_engines()
+        state["engine_white"], state["engine_black"] = white, black
+        state["board"] = board
         state["mode"] = mode
-        state["human_color"] = chess.WHITE if human_color_str == "w" else chess.BLACK
+        state["human_color"] = human_color
         state["engine_white_id"] = engine_white_id
         state["engine_black_id"] = engine_black_id
         state["history"] = []
+        state["plies"] = []
+        state["resigned"] = None
+        state["has_game"] = True
+        state["start_fen"] = board.fen()
         state["movetime_ms"] = movetime_ms
-        try:
-            _start_engines()
-        except Exception as e:
-            return jsonify({"error": f"failed to start engine: {e}"}), 500
         return jsonify(_state_payload())
 
 
@@ -205,6 +302,8 @@ def api_move():
 
     with _lock:
         board = state["board"]
+        if _game_over():
+            return jsonify({"error": "game is over"}), 400
         if state["mode"] == "engine_vs_engine":
             return jsonify({"error": "human moves not allowed in engine_vs_engine mode"}), 400
         if state["mode"] == "human_vs_engine" and board.turn != state["human_color"]:
@@ -226,8 +325,7 @@ def api_move():
         if move not in board.legal_moves:
             return jsonify({"error": f"illegal move: {uci}"}), 400
 
-        board.push(move)
-        state["history"].append(move.uci())
+        _push(move, None)
         return jsonify(_state_payload())
 
 
@@ -235,13 +333,15 @@ def api_move():
 def api_engine_move():
     with _lock:
         board = state["board"]
-        if board.is_game_over():
-            return jsonify(_state_payload())
+        if _game_over():
+            return jsonify({"error": "game is over"}), 400
         engine = _engine_for_turn()
         if engine is None:
             return jsonify({"error": "no engine configured for this side"}), 400
         try:
+            t0 = time.perf_counter()
             uci = engine.bestmove(board, movetime_ms=state["movetime_ms"])
+            think_ms = int((time.perf_counter() - t0) * 1000)
         except Exception as e:
             return jsonify({"error": f"engine error: {e}"}), 500
         if not uci or uci == "0000":
@@ -252,8 +352,7 @@ def api_engine_move():
             return jsonify({"error": f"engine returned invalid UCI: {uci}"}), 500
         if move not in board.legal_moves:
             return jsonify({"error": f"engine returned illegal move: {uci}"}), 500
-        board.push(move)
-        state["history"].append(move.uci())
+        _push(move, think_ms)
         return jsonify(_state_payload())
 
 
@@ -261,6 +360,7 @@ def api_engine_move():
 def api_undo():
     with _lock:
         board = state["board"]
+        state["resigned"] = None
         if not state["history"]:
             return jsonify(_state_payload())
         pops = 2 if state["mode"] == "human_vs_engine" and len(state["history"]) >= 2 else 1
@@ -268,6 +368,20 @@ def api_undo():
             if state["history"]:
                 board.pop()
                 state["history"].pop()
+                state["plies"].pop()
+        return jsonify(_state_payload())
+
+
+@app.route("/api/resign", methods=["POST"])
+def api_resign():
+    with _lock:
+        if not _game_over():
+            if state["mode"] == "engine_vs_engine":
+                state["resigned"] = "stopped"
+            elif state["mode"] == "human_vs_engine":
+                state["resigned"] = "w" if state["human_color"] == chess.WHITE else "b"
+            else:
+                state["resigned"] = "w" if state["board"].turn == chess.WHITE else "b"
         return jsonify(_state_payload())
 
 

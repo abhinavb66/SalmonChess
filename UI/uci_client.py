@@ -33,7 +33,8 @@ class UCIClient:
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
 
-    def _read_until_prefix(self, prefix):
+    def _read_until_prefix(self, prefix, timeout=None):
+        timeout = timeout or self.read_timeout
         result = {"line": None}
 
         def reader():
@@ -45,9 +46,9 @@ class UCIClient:
 
         t = threading.Thread(target=reader, daemon=True)
         t.start()
-        t.join(self.read_timeout)
+        t.join(timeout)
         if result["line"] is None:
-            raise TimeoutError(f"engine did not respond with '{prefix}' within {self.read_timeout}s")
+            raise TimeoutError(f"engine did not respond with '{prefix}' within {timeout}s")
         return result["line"]
 
     def set_option(self, name, value):
@@ -56,7 +57,7 @@ class UCIClient:
     def bestmove(self, board, movetime_ms=1000):
         self._send(f"position fen {board.fen()}")
         self._send(f"go movetime {movetime_ms}")
-        line = self._read_until_prefix("bestmove ")
+        line = self._read_until_prefix("bestmove ", timeout=self.read_timeout + movetime_ms / 1000)
         parts = line.split()
         return parts[1] if len(parts) >= 2 else None
 
