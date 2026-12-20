@@ -1,0 +1,231 @@
+name: engine-ci
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: engine-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  #base engine ref; `changes` resolves it to a SHA for every later job
+  BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+
+defaults:
+  run:
+    shell: bash  #explicit bash adds -o pipefail
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      engines: ${{ steps.m.outputs.engines }}
+      matrix: ${{ steps.m.outputs.matrix }}
+      games: ${{ steps.m.outputs.games }}
+      base: ${{ steps.m.outputs.base }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - id: m
+        run: |
+          base=$(git rev-parse "$BASE")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git diff --name-only "$base"...HEAD | python ci/matrix.py >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: pip install -r requirements.txt maturin
+      - name: Build Rust engine
+        run: |
+          cd rust && maturin build --release
+          pip install target/wheels/*.whl
+          python -c "import salmon_nnue_rs"  #parity tests must run, not skip
+      - name: Run tests
+        run: |
+          failed=""
+          for t in test_*.py; do
+            echo "::group::$t"
+            python "$t" || failed="$failed $t"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+
+  gauntlet:
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
+    name: gauntlet (${{ matrix.engine }} ${{ matrix.ref }} ${{ matrix.anchor }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    steps:
+      #harness from the PR at ., engine under test at engine/ (main may predate the harness)
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref == 'pr' && github.sha || needs.changes.outputs.base }}
+          path: engine
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y stockfish
+      - run: pip install -r requirements.txt -r engine/requirements.txt
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.engine == 'nnue'
+        with:
+          workspaces: engine/rust
+      - name: Build Rust engine
+        if: matrix.engine == 'nnue'
+        run: |
+          pip install maturin
+          cd engine/rust && maturin build --release
+          pip install target/wheels/*.whl
+          python -c "import salmon_nnue_rs"  #never benchmark the Python fallback
+      - name: Play gauntlet
+        env:
+          GAUNTLET_ENGINE: ${{ github.workspace }}/engine/${{ matrix.script }}
+          GAUNTLET_ANCHORS: ${{ matrix.anchor }}
+          GAUNTLET_GAMES: ${{ needs.changes.outputs.games }}
+          GAUNTLET_SALMON_TIME: "1.0"
+          GAUNTLET_SF_TIME: "0.3"
+          GAUNTLET_RESULTS: results/${{ matrix.engine }}-${{ matrix.ref }}-${{ matrix.anchor }}.jsonl
+        run: |
+          mkdir -p results
+          #one game per physical core
+          export GAUNTLET_WORKERS=$(lscpu -p=Core | grep -v '^#' | sort -u | wc -l)
+          echo "workers=$GAUNTLET_WORKERS"
+          python gauntlet.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gauntlet-${{ matrix.engine }}-${{ matrix.ref }}-${{ matrix.anchor }}
+          path: results/
+          if-no-files-found: ignore
+
+  bench:
+    needs: changes
+    if: needs.changes.outputs.engines != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.base }}
+          path: base
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: Swatinem/rust-cache@v2
+        if: contains(fromJSON(needs.changes.outputs.engines), 'nnue')
+        with:
+          workspaces: |
+            rust
+            base/rust
+      - name: Benchmark PR and main
+        env:
+          ENGINES: ${{ needs.changes.outputs.engines }}
+        run: |
+          engines=$(echo "$ENGINES" | jq -r 'join(",")')
+          #separate venvs: the two trees' Rust wheels may differ
+          for ref in pr base; do
+            root=$GITHUB_WORKSPACE; [ "$ref" = base ] && root=$GITHUB_WORKSPACE/base
+            python -m venv "venv-$ref"
+            py=$GITHUB_WORKSPACE/venv-$ref/bin/python
+            "$py" -m pip install -r "$root/requirements.txt"
+            if [[ $engines == *nnue* ]]; then
+              "$py" -m pip install maturin
+              (cd "$root/rust" && "$py" -m maturin build --release -i "$py")
+              "$py" -m pip install "$root"/rust/target/wheels/*.whl
+              "$py" -c "import salmon_nnue_rs"
+            fi
+            "$py" ci/bench.py --root "$root" --engines "$engines" --out "bench-$ref.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench
+          path: bench-*.json
+          if-no-files-found: ignore
+
+  report:
+    needs: [changes, gauntlet, bench]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Require the changes job
+        if: needs.changes.result != 'success'
+        run: |
+          echo "changes job ${{ needs.changes.result }}"
+          exit 1
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt  #report.py imports gauntlet (python-chess)
+      - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.engines != '[]'
+        with:
+          pattern: gauntlet-*
+          path: results
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.engines != '[]'
+        with:
+          pattern: bench
+          path: bench
+          merge-multiple: true
+      - name: Render and post report
+        env:
+          ENGINES: ${{ needs.changes.outputs.engines }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          GAUNTLET: ${{ needs.gauntlet.result }}
+          BENCH: ${{ needs.bench.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          #with no engines report.py prints "No engine changes" and passes
+          status=0
+          python ci/report.py --engines "$ENGINES" --results results \
+            --bench-pr bench/bench-pr.json --bench-base bench/bench-base.json \
+            --sha "$SHA" --out report.md || status=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          #post before failing so the comment always reflects this run; forks get a read-only token
+          if [ "$SAME_REPO" = true ]; then
+            gh pr comment "$PR" --body-file report.md --edit-last --create-if-none
+          fi
+          for r in "$GAUNTLET" "$BENCH"; do
+            case "$r" in failure|cancelled) echo "an upstream job $r"; status=1 ;; esac
+          done
+          exit $status
