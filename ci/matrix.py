@@ -7,7 +7,10 @@ ENGINES = {
     "salmon": {"script": "Salmon.py", "anchors": [1800, 2000, 2200]},
     "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
 }
-GAMES_PER_JOB = 60  #games per (engine, ref, anchor) job
+#Games per (engine, ref, anchor) job. Measured on the first run (2026-12-20,
+#2 workers, 1 s/move): 60 games took 29-45 min on most runners but up to 71 min
+#on slow ones, against a 75-min job timeout; 40 keeps the slowest near 50 min.
+GAMES_PER_JOB = 40
 
 _SHARED = ["gauntlet.py", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
 _PATHS = {

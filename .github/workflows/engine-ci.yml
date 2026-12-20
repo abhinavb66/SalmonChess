@@ -117,7 +117,7 @@ jobs:
           mkdir -p results
           #one game per physical core
           export GAUNTLET_WORKERS=$(lscpu -p=Core | grep -v '^#' | sort -u | wc -l)
-          echo "workers=$GAUNTLET_WORKERS"
+          echo "workers=$GAUNTLET_WORKERS cpu=$(lscpu | sed -n 's/^Model name: *//p')"
           python gauntlet.py
       - uses: actions/upload-artifact@v4
         if: always()
