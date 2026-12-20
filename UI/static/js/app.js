@@ -2,16 +2,18 @@ import * as api from "./api.js";
 import {createBoard} from "./board.js";
 import {renderPlay} from "./play.js";
 import {renderLobby} from "./lobby.js";
+import {renderLab} from "./lab.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
 const TABS = ["lobby", "play", "lab"];
 
 export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null};
 
-//per-tab render hooks; Task 8 fills in lab
-export const renderers = {lobby: () => renderLobby(app, {startGame}), play: renderPlayTab, lab() {}};
+//per-tab render hooks
+export const renderers = {lobby: () => renderLobby(app, {startGame}), play: renderPlayTab, lab: renderLabTab};
 
 let board = null, boardKey = null, creating = false, runningGen = null;
+let labBoard = null, labKey = null, labCreating = false;
 
 //bumped whenever state is replaced by something other than a response to the current game (new game, undo, resign); in-flight responses from an older gen are dropped
 let gen = 0;
@@ -35,6 +37,23 @@ async function renderPlayTab() {
   } catch (e) { board = null; app.error = {msg: e.message || String(e), retry: false}; document.getElementById("pl-side").textContent = app.error.msg; return; }
   finally { creating = false; }
   renderPlay(app, board, actions).catch((e) => fail(e));
+}
+
+//same as renderPlayTab, for the input-less Lab board
+async function renderLabTab() {
+  if (!app.state || !app.state.has_game) return;
+  if (labCreating) return;
+  labCreating = true;
+  try {
+    while (!labBoard || labKey !== app.settings.pieces + "/" + app.settings.theme) {
+      const key = app.settings.pieces + "/" + app.settings.theme;
+      if (labBoard) { labBoard.destroy(); labBoard = null; }
+      labBoard = await createBoard(document.getElementById("board-lab"), app.settings);
+      labKey = key;
+    }
+  } catch (e) { labBoard = null; document.getElementById("lab-side").textContent = e.message || String(e); return; }
+  finally { labCreating = false; }
+  renderLab(app, labBoard, {gotoPly: actions.gotoPly}).catch((e) => fail(e));
 }
 
 async function onHumanMove(uci) {

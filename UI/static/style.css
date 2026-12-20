@@ -79,3 +79,15 @@ aside>.btn{flex:0 0 auto}
 .bot.watch .btn{margin-top:auto;padding:8px 18px}
 .lobbyerr{max-width:680px;margin:16px auto 0}
 .lobbyfoot{max-width:680px;margin:20px auto 0;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}.lobbyfoot a{color:var(--muted)}
+/* lab */
+.lab{display:grid;grid-template-columns:auto 1fr;gap:20px;max-width:1180px;margin:0 auto;align-items:start}
+.lab .boardcol{width:min(440px,calc(100vh - 160px))}
+#lab-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.tile .k{color:var(--muted);font-size:12px}.tile .v{font-size:22px;font-weight:600;margin-top:4px}
+.graph svg{width:100%;height:auto;display:block}
+.graph .pt{cursor:pointer}
+.swings{width:100%;border-collapse:collapse}
+.swings td{padding:6px 8px;font-size:14px;border-top:1px solid var(--line)}
+.swings tr[data-ply]{cursor:pointer}.swings tr[data-ply]:hover td{background:var(--salmon-dim)}
+@media (max-width:860px){.lab{grid-template-columns:1fr}.lab .boardcol{width:100%}}

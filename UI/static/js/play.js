@@ -4,7 +4,7 @@ const GLYPH = {p: "♟", n: "♞", b: "♝", r: "♜", q: "♛"};
 const ORDER = "qrbnp";
 const VALUE = {p: 1, n: 3, b: 3, r: 5, q: 9};
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const $ = (id) => document.getElementById(id);
 const btn = (act, icon, label, cls = "", dis = false) => `<button class="btn ${cls}" data-act="${act}" aria-label="${label || act}"${dis ? " disabled" : ""}><i class="ti ti-${icon}"></i>${label}</button>`;
 
@@ -32,7 +32,7 @@ function viewData(app) {
   return {fen: p.fen_after, last: p.uci, cp: p.eval_cp_after};
 }
 
-function orientation(app) {
+export function orientation(app) {
   const st = app.state;
   const base = st.mode === "human_vs_engine" ? st.human_color : "w";
   return app.flipped ? (base === "w" ? "b" : "w") : base;
@@ -88,6 +88,12 @@ function statusHtml(app) {
     ? (st.mode === "human_vs_human" ? (st.turn === "w" ? "White" : "Black") + " to move." : "Your move.")
     : `${sideName(app, st.turn)} is thinking…`;
   return `<strong>${turn}</strong>${st.is_check ? " Check." : ""} ${esc(said)}`;
+}
+
+//"3." / "2..." for ply index i (same numbering as the move list)
+export function moveLabel(st, i) {
+  const k = i + (st.start_turn === "b" ? 1 : 0), n = st.start_fullmove + Math.floor(k / 2);
+  return k % 2 ? n + "..." : n + ".";
 }
 
 function moveTable(app) {
