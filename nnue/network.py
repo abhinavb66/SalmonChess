@@ -65,6 +65,9 @@ def policy_index(board, move):
     return fs * 64 + ts
 
 
+EVAL_CLAMP = 10000    #keeps eval_cp well below any mate score
+
+
 def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
 
@@ -87,15 +90,27 @@ class Net:
 
     #Forward pass from an accumulator: returns (value, policy_logits) where
     #value is in (0,1) from the side to move's perspective.
-    def value_policy(self, acc, stm):
+    def _hidden(self, acc, stm):
         me = _pidx(stm)
         x = np.concatenate([acc.vals[me], acc.vals[1 - me]])
         np.clip(x, 0.0, 1.0, out=x)
+        return x
+
+    def value_policy(self, acc, stm):
+        x = self._hidden(acc, stm)
         h = x @ self.l1_w + self.l1_b
         np.clip(h, 0.0, 1.0, out=h)
         value = _sigmoid(float(h @ self.v_w) + self.v_b)
         logits = x @ self.p_w + self.p_b
         return value, logits
+
+    #Side-to-move centipawns from the value head alone (no policy matmul).
+    #Training targeted sigmoid(cp/400), so the pre-sigmoid output x400 is cp.
+    def eval_cp(self, acc, stm):
+        h = self._hidden(acc, stm) @ self.l1_w + self.l1_b
+        np.clip(h, 0.0, 1.0, out=h)
+        cp = round(400.0 * (float(h @ self.v_w) + self.v_b))
+        return max(-EVAL_CLAMP, min(EVAL_CLAMP, cp))
 
     def save(self, path):
         np.savez_compressed(
