@@ -49,8 +49,12 @@ async function onHumanMove(uci) {
 }
 
 async function call(fn) {
-  bumpGen(); app.viewPly = null;
-  try { setState(await fn()); } catch (e) { fail(e); }
+  const g = bumpGen(); app.viewPly = null;
+  try {
+    const st = await fn();
+    if (g !== gen) return; //a newer action (e.g. rematch) superseded this one
+    setState(st);
+  } catch (e) { if (g === gen) fail(e); }
   runEngines();
 }
 
@@ -68,7 +72,10 @@ const actions = {
       : {mode: st.mode};
     startGame(setup).catch((e) => fail(e));
   },
-  gotoPly(n) { app.viewPly = n; rerender(); },
+  gotoPly(n) { //the last ply is the live position
+    app.viewPly = n === null || n >= app.state.plies.length - 1 ? null : Math.max(-1, n);
+    rerender();
+  },
   retry() { app.error = null; rerender(); runEngines(); },
 };
 

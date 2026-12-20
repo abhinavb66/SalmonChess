@@ -6,7 +6,7 @@ const VALUE = {p: 1, n: 3, b: 3, r: 5, q: 9};
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const $ = (id) => document.getElementById(id);
-const btn = (act, icon, label, cls = "", dis = false) => `<button class="btn ${cls}" data-act="${act}"${dis ? " disabled" : ""}><i class="ti ti-${icon}"></i>${label}</button>`;
+const btn = (act, icon, label, cls = "", dis = false) => `<button class="btn ${cls}" data-act="${act}" aria-label="${label || act}"${dis ? " disabled" : ""}><i class="ti ti-${icon}"></i>${label}</button>`;
 
 let latest = null, busy = false, again = false;
 
@@ -66,15 +66,15 @@ function card(app, color) {
 function statusHtml(app) {
   const st = app.state;
   if (app.error) return `<span class="err">${esc(app.error.msg)}</span>${app.error.retry ? `<div class="actrow">${btn("retry", "refresh", "Retry")}</div>` : ""}`;
+  if (app.viewPly !== null) {
+    const i = app.viewPly;
+    return `<strong>${i < 0 ? "Start position" : "Move " + esc(st.plies[i].san)}.</strong> Reviewing an earlier position.<div class="actrow">${btn("live", "player-play", "Back to live", "primary")}</div>`;
+  }
   if (st.is_game_over) {
     const head = st.result_reason === "stopped" ? "Match stopped"
       : st.result === "1/2-1/2" ? `Draw by ${st.result_reason}`
       : `${st.result === "1-0" ? "White" : "Black"} wins by ${st.result_reason}`;
     return `<strong>${esc(head)}.</strong> ${esc(st.result)}<div class="actrow">${btn("rematch", "repeat", "Rematch", "primary")}${btn("lobby", "home", "Back to lobby")}</div>`;
-  }
-  if (app.viewPly !== null) {
-    const i = app.viewPly;
-    return `<strong>${i < 0 ? "Start position" : "Move " + esc(st.plies[i].san)}.</strong> Reviewing an earlier position.<div class="actrow">${btn("live", "player-play", "Back to live", "primary")}</div>`;
   }
   const last = st.plies[st.plies.length - 1];
   let said = "";
