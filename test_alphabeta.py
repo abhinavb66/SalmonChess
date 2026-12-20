@@ -9,7 +9,7 @@ import time
 import cozy_chess as cc
 
 import minimax
-from common import to_uci
+from common import from_uci, to_uci
 from nnue import alphabeta, network
 from nnue.network import Accumulator
 
@@ -175,6 +175,18 @@ def test_requires_net():
     except ValueError:
         return
     raise AssertionError("expected ValueError")
+
+
+def test_bestmove_uses_history():
+    net = copy.copy(NET)
+    net.eval_cp = lambda acc, stm: 5000  #side to move always "winning", so a repetition draw (0) is the best root move
+    b = cc.Board()
+    c = copy.copy(b)
+    c.play(from_uci(b, "g1f3"))
+    plain = alphabeta.bestMove(b, depth=1, time=math.inf, net=net)
+    seeded = alphabeta.bestMove(b, depth=1, time=math.inf, history=[c.hash()], net=net)
+    assert plain != "g1f3", plain
+    assert seeded == "g1f3", seeded
 
 
 if __name__ == "__main__":

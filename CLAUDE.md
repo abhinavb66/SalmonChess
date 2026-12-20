@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for working on SalmonChess, a chess project with two engines written
+Guidance for working on SalmonChess, a chess project with three engines written
 in Python.
 
 ## Overview
@@ -29,7 +29,7 @@ correctness oracle, for the web UI, and for the training pipeline):
   ~3k sims/s of MCTS, yet still loses to the hand-written eval.
 
 All three speak UCI on stdin/stdout through the shared front end in `common.py`,
-and both are playable (and pit-able against each other) in the local web UI.
+and all three are playable (and pit-able against each other) in the local web UI.
 
 ## Architecture
 
@@ -83,7 +83,7 @@ and both are playable (and pit-able against each other) in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
-- `SalmonPure.py` / `nnue/alphabeta.py` - thin entry point binding
+- `SalmonPure.py` / `nnue/alphabeta.py` — thin entry point binding
   `run_uci_loop` to `alphabeta.bestMove`; the search mirrors `minimax.py`
   (shared constants/helpers imported from it, own TT/killer/history state)
   but evaluates leaves with `Net.eval_cp` (side-to-move relative, so no
@@ -91,12 +91,12 @@ and both are playable (and pit-able against each other) in the local web UI.
   loading as SalmonNNUE (`SalmonNNUE._load_net`).
 - `UI/` — Flask + chessboard.js web app driving the engines over UCI as
   subprocesses (`UI/uci_client.py`). Per-side engine dropdowns (White/Black)
-  let Salmon and SalmonNNUE play each other. The UI keeps a `python-chess`
+  let any two of Salmon, SalmonNNUE and SalmonPure play each other. The UI keeps a `python-chess`
   board and converts via FEN when calling `eval_board`.
 
 ## Conventions
 
-- Evaluation is White-relative (absolute). The searches convert to the
+- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`, used by SalmonPure, and the MCTS value), which is already side-to-move relative, so SalmonPure's negamax uses it without `_sign`. The searches convert to the
   side-to-move convention (negamax `_sign`, MCTS value flip) internally.
 - Classical search pruning comes in two kinds: alpha-beta and quiescence
   cutoffs are *exact* (value-preserving); delta pruning is *heuristic*
@@ -137,7 +137,7 @@ python3 test_minimax.py
 python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
 python3 test_alphabeta.py  # NNUE alpha-beta (SalmonPure) vs un-pruned reference
-python3 test_uci.py       # UCI smoke test of both entry points
+python3 test_uci.py       # UCI smoke test of all three entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
 ```
 
