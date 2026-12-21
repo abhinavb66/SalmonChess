@@ -26,5 +26,19 @@
       "Rust core"
     ],
     "icon": "brain"
+  },
+  {
+    "id": "salmon_pure",
+    "label": "SalmonPure",
+    "type": "builtin",
+    "script": "SalmonPure.py",
+    "elo": 1960,
+    "blurb": "Alpha-beta search scored by SalmonNNUE's network, no tree search or policy: a Stockfish-shaped NNUE engine.",
+    "tags": [
+      "alpha-beta",
+      "NNUE eval",
+      "incremental accumulator"
+    ],
+    "icon": "binary-tree"
   }
 ]

@@ -22,7 +22,7 @@ const special = (cls, icon, title, text, btn, attr) => `<div class="card bot wat
 export function renderLobby(app, {startGame}) {
   const el = document.getElementById("lobby");
   const s = app.settings;
-  el.innerHTML = `<div class="hero"><h1>Pick your opponent</h1><p>Two engines, built from scratch. One calculates, one has intuition.</p></div>
+  el.innerHTML = `<div class="hero"><h1>Pick your opponent</h1><p>Three engines, built from scratch. One calculates, one has intuition, one does both.</p></div>
     <div class="bots">${app.engines.map(card).join("")}
       ${special("", "swords", "Watch them fight", "Salmon vs SalmonNNUE.", "Start match", "data-watch")}
       ${special("", "users", "Play a friend", "Two players, one board.", "Start game", "data-friend")}

@@ -129,6 +129,34 @@ def test_numpy_matches_torch():
         assert np.allclose(logits_np, logits_t.numpy(), atol=1e-3), fen
 
 
+def test_eval_cp_matches_value_head():
+    net = network.make_random_net(0)
+    for fen in ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR b KQkq - 0 1"]:
+        b = cc.Board.from_fen(fen)
+        acc = network.Accumulator.from_board(net, b)
+        v, _ = net.value_policy(acc, b.side_to_move())
+        assert abs(net.eval_cp(acc, b.side_to_move()) - 400 * np.log(v / (1 - v))) <= 0.5 + 1e-3
+
+
+def test_eval_cp_color_symmetric():
+    import chess
+    net = network.make_random_net(0)
+    fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1"
+    a = cc.Board.from_fen(fen)
+    m = cc.Board.from_fen(chess.Board(fen).mirror().fen())
+    ea = net.eval_cp(network.Accumulator.from_board(net, a), a.side_to_move())
+    em = net.eval_cp(network.Accumulator.from_board(net, m), m.side_to_move())
+    assert abs(ea - em) <= 1                       #same features, different float32 summation order
+
+
+def test_eval_cp_clamped():
+    net = network.make_random_net(0)
+    net.v_b = 1e6                                  #absurd value output
+    b = cc.Board()
+    assert net.eval_cp(network.Accumulator.from_board(net, b), b.side_to_move()) == network.EVAL_CLAMP
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

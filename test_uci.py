@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINES = [
     ("Salmon.py", "Salmon"),
     ("SalmonNNUE.py", "SalmonNNUE"),
+    ("SalmonPure.py", "SalmonPure"),
 ]
 
 

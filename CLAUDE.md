@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-Guidance for working on SalmonChess, a chess project with two engines written
+Guidance for working on SalmonChess, a chess project with three engines written
 in Python.
 
 ## Overview
 
-SalmonChess ships two UCI engines over cozy-chess boards (`cozy-chess` is a
+SalmonChess ships three UCI engines over cozy-chess boards (`cozy-chess` is a
 fast native move generator; `python-chess` is kept for the tests as a
 correctness oracle, for the web UI, and for the training pipeline):
 
@@ -15,9 +15,21 @@ correctness oracle, for the web UI, and for the training pipeline):
   a Monte Carlo Tree Search (an Lc0-shaped search with an NNUE-style net).
   Ships a Rust hot loop (`rust/`) that the engine prefers when built, with a
   pure-Python fallback so the repo works without a Rust toolchain.
+- **SalmonPure** (`SalmonPure.py`) — the "pure NNUE" shape: classical-style
+  alpha-beta search (negamax, quiescence, TT, killers/history) scoring
+  leaves with SalmonNNUE's value head via an incremental accumulator; no
+  policy head, no tree. Pure Python/NumPy. Measured at 1 s/move (small
+  samples, wide CIs): ~1959 Elo vs Stockfish UCI_Elo anchors (16 games);
+  h2h 1.5/6 vs Salmon (~-190 Elo) and 4/6 vs SalmonNNUE (~+120 Elo), but
+  that last run had no Rust extension, so SalmonNNUE was its Python MCTS on
+  the same v3 net: a like-for-like Python search comparison, not a match
+  against the Rust SalmonNNUE (~2336 Elo). Speed: ~33-39k nps at fixed
+  depth 5 (~0.6x classical Salmon's 57-65k), 64k vs 90k nodes in 2 s. So
+  at Python speeds alpha-beta seems to extract more from this net than
+  ~3k sims/s of MCTS, yet still loses to the hand-written eval.
 
-Both speak UCI on stdin/stdout through the shared front end in `common.py`,
-and both are playable (and pit-able against each other) in the local web UI.
+All three speak UCI on stdin/stdout through the shared front end in `common.py`,
+and all three are playable in the local web UI.
 
 ## Architecture
 
@@ -71,16 +83,22 @@ and both are playable (and pit-able against each other) in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
+- `SalmonPure.py` / `nnue/alphabeta.py` — thin entry point binding
+  `run_uci_loop` to `alphabeta.bestMove`; the search mirrors `minimax.py`
+  (shared constants/helpers imported from it, own TT/killer/history state)
+  but evaluates leaves with `Net.eval_cp` (side-to-move relative, so no
+  `_sign`) and threads an `Accumulator` down the tree. Uses the same net
+  loading as SalmonNNUE (`SalmonNNUE._load_net`).
 - `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
   no build step) web app driving the engines over UCI as subprocesses
   (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
-  one opponent and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
+  one opponent (Salmon, SalmonNNUE or SalmonPure) and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
   keeps the `python-chess` game (per-ply SAN/material/eval swings, result
   reasons) and converts via FEN when calling `eval_board`.
 
 ## Conventions
 
-- Evaluation is White-relative (absolute). The searches convert to the
+- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`, used by SalmonPure, and the MCTS value), which is already side-to-move relative, so SalmonPure's negamax uses it without `_sign`. The searches convert to the
   side-to-move convention (negamax `_sign`, MCTS value flip) internally.
 - Classical search pruning comes in two kinds: alpha-beta and quiescence
   cutoffs are *exact* (value-preserving); delta pruning is *heuristic*
@@ -103,6 +121,7 @@ Run an engine directly (speaks UCI on stdin/stdout):
 ```
 python3 Salmon.py
 python3 SalmonNNUE.py
+python3 SalmonPure.py
 ```
 
 Run the web UI (the Lobby picks your opponent and colour):
@@ -119,7 +138,8 @@ python3 test_eval.py
 python3 test_minimax.py
 python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
-python3 test_uci.py       # UCI smoke test of both entry points
+python3 test_alphabeta.py  # NNUE alpha-beta (SalmonPure) vs un-pruned reference
+python3 test_uci.py       # UCI smoke test of all three entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
 python3 test_gauntlet.py     # gauntlet rating math + shortfall detection
 python3 test_ci_matrix.py    # CI: changed paths -> engines + job matrix
@@ -234,6 +254,17 @@ Deferred follow-ups, roughly by impact per effort:
   experiments; measure each net with the gauntlet before committing it.
 - **Underpromotion policy cells** (promotions currently share one from-to
   cell) and Dirichlet noise if self-play training is ever added.
+
+### SalmonPure
+- **Rust port of the alpha-beta search** reusing `rust/src/net.rs` int8
+  inference + accumulator, the order-of-magnitude speedup; makes h2h
+  against the Rust SalmonNNUE fair.
+- **Value-only net trained for alpha-beta** (no policy head; deeper labels
+  or a WDL-blended target).
+- **Policy-only player** (top policy move, no search), ~10 lines; shows
+  what the policy head knows alone.
+- **Policy-head move ordering** in alpha-beta (no longer "pure", but
+  measures how much of MCTS's edge is the priors).
 
 ### Evaluation & search features (classical engine strength)
 - Richer evaluation: king safety, pawn structure, mobility, passed pawns.
