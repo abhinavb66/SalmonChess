@@ -141,11 +141,44 @@ python3 test_mcts.py
 python3 test_alphabeta.py  # NNUE alpha-beta (SalmonPure) vs un-pruned reference
 python3 test_uci.py       # UCI smoke test of all three entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
-python3 test_ui_server.py   # web UI server (fake UCI client, no engines)
+python3 test_gauntlet.py     # gauntlet rating math + shortfall detection
+python3 test_ci_matrix.py    # CI: changed paths -> engines + job matrix
+python3 test_ci_report.py    # CI: PR report rendering + pass/fail
+python3 test_ui_server.py    # web UI server (fake UCI client, no engines)
 ```
 
 Benchmarks: `bench_speed.py` (alpha-beta nps), `bench_mcts.py` (MCTS sims/s,
 Python vs Rust when built).
+
+### CI
+
+`.github/workflows/engine-ci.yml` runs on every PR to `main` (GitHub-hosted
+Linux runners):
+
+- `tests` — every `test_*.py`, with the Rust extension built (its import is
+  asserted, so the parity tests really run).
+- For each engine the diff touches (`ci/matrix.py` maps paths to engines;
+  `gauntlet.py`, `ci/**`, `requirements.txt` and the workflow touch both): a
+  Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
+  benchmark of both trees (`ci/bench.py`). The harness always comes from the
+  PR; only the engine under test is checked out at the other ref.
+- `report` — renders `ci/report.py` into one PR comment (edited in place on
+  each push) and the run summary: Elo vs Stockfish for PR and `main`, speed,
+  and whether the fixed-depth/fixed-sims search signature changed.
+
+`tests` and `report` are required checks. `report` fails on crashes, missing
+games, missing bench data or failed jobs — never on a low rating; reading the
+numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
+bench and `report` passes quickly. Both engines play at 1 s/move (Stockfish
+0.3 s), one game per physical core: Salmon's usual fixed depth 6 takes ~15 s
+a middlegame move, so ~5x fewer games would fit in the ~1 hour budget. The
+catch: Salmon's CI rating is not on the `nets/README.md` depth-6 scale — read
+it against the `main` baseline in the same report. Rerun from the Actions tab
+(re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`;
+dispatch runs post no PR comment, only the run summary). Speed is 3 reps per
+tree, alternating PR/`main`, reported as median (min–max). `ci/bench.py`
+imports engine internals, so a PR that changes that API may not bench on
+`main`: that shows as "n/a (bench incompatible)" and does not fail `report`.
 
 ### Building the Rust engine (optional, speeds up SalmonNNUE ~30x)
 
@@ -259,6 +292,15 @@ Deferred follow-ups, roughly by impact per effort:
   steer games toward draws (for example, a contempt that rewards draws,
   and eval/search biased toward simplification, fortresses and repetition),
   measured by draw rate against Drawfish.
+
+### CI
+- **Move the CI gauntlet and bench to a self-hosted homelab runner** once the
+  homelab exists (more cores, stable hardware, numbers comparable across runs
+  and with `nets/README.md`). Before doing it: restrict self-hosted jobs to
+  same-repo PRs, never forks
+  (`github.event.pull_request.head.repo.full_name == github.repository`); keep
+  the machine awake during runs; keep one game per core for SalmonNNUE; run
+  the bench after the gauntlet, never at the same time.
 
 ### Housekeeping
 - `bench_speed.py`'s old PyPy angle is stale — cozy-chess is a Rust extension,

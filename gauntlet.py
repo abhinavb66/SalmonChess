@@ -17,7 +17,7 @@
 #  GAUNTLET_ANCHORS="1320,1500,1700,1900"  GAUNTLET_GAMES=25
 #  GAUNTLET_WORKERS=<cpu count>            GAUNTLET_MAX_PLIES=200
 #  GAUNTLET_SALMON_DEPTH=6                 GAUNTLET_SALMON_TIME=<seconds, overrides depth>
-#  GAUNTLET_SF_TIME=0.3
+#  GAUNTLET_SF_TIME=0.3                    GAUNTLET_RESULTS=<results jsonl path>
 
 import json
 import math
@@ -36,8 +36,9 @@ SALMON = [sys.executable, os.path.join(HERE, ENGINE_SCRIPT)]
 STOCKFISH = os.environ.get("STOCKFISH_PATH", "/usr/games/stockfish")
 #Keep the historical filename for the default engine; suffix others by stem.
 _STEM = os.path.splitext(os.path.basename(ENGINE_SCRIPT))[0]
-RESULTS = os.path.join(HERE, "gauntlet_results.jsonl" if ENGINE_SCRIPT == "Salmon.py"
-                       else f"gauntlet_results_{_STEM}.jsonl")
+RESULTS = os.environ.get("GAUNTLET_RESULTS") or os.path.join(
+    HERE, "gauntlet_results.jsonl" if ENGINE_SCRIPT == "Salmon.py"
+    else f"gauntlet_results_{_STEM}.jsonl")
 H2H_RESULTS = os.path.join(HERE, "h2h_results.jsonl")
 
 ANCHORS = [int(x) for x in os.environ.get("GAUNTLET_ANCHORS", "1320,1500,1700,1900").split(",")]
@@ -164,6 +165,13 @@ def run():
     for p in procs:
         p.join()
     report()
+    #A crashed worker or missing games must fail the run (CI relies on this).
+    bad = [p.exitcode for p in procs if p.exitcode != 0]
+    short = shortfall(_completed_counts(), ANCHORS, GAMES_PER_ANCHOR)
+    if bad or short > 0:
+        print(f"gauntlet failed: worker exit codes {bad}, {short} games short of plan",
+              file=sys.stderr)
+        sys.exit(1)
 
 
 #Performance rating from a score rate p against opponents rated R:
@@ -171,6 +179,22 @@ def run():
 def _perf(p, r):
     p = min(max(p, 0.01), 0.99)
     return r + 400 * math.log10(p / (1 - p))
+
+
+#Games planned but not played.
+def shortfall(done, anchors, games):
+    return sum(max(0, games - done.get(a, 0)) for a in anchors)
+
+
+#Overall (elo, se): mean of per-anchor performance and its standard error.
+def rating(by_anchor):
+    perfs, var = [], 0.0
+    for anchor, scores in by_anchor.items():
+        n = len(scores)
+        p = min(max(sum(scores) / n, 0.01), 0.99)
+        perfs.append(_perf(p, anchor))
+        var += (400 / math.log(10) / math.sqrt(n * p * (1 - p))) ** 2
+    return sum(perfs) / len(perfs), math.sqrt(var) / len(perfs)
 
 
 def report():
@@ -186,7 +210,6 @@ def report():
         by_anchor.setdefault(rec["anchor"], []).append(rec["score"])
 
     print("\n=== Gauntlet results ===")
-    perfs = []
     total_games = 0
     for anchor in sorted(by_anchor):
         scores = by_anchor[anchor]
@@ -197,13 +220,12 @@ def report():
         perf = _perf(p, anchor)
         se = math.sqrt(max(p * (1 - p), 1e-9) / n)
         lo, hi = _perf(p - 1.96 * se, anchor), _perf(p + 1.96 * se, anchor)
-        perfs.append(perf)
         print(f"vs Stockfish {anchor}:  {s:.1f}/{n}  ({100 * p:.0f}%)  "
               f"-> perf ~{perf:.0f} Elo  (95% CI {lo:.0f}..{hi:.0f})")
 
-    if perfs:
+    if by_anchor:
         print(f"\nOverall estimate (mean of per-anchor performance, {total_games} games): "
-              f"~{sum(perfs) / len(perfs):.0f} Elo")
+              f"~{rating(by_anchor)[0]:.0f} Elo")
         print("Caveat: Stockfish UCI_Elo anchors are approximate and time-control "
               "dependent; treat this as a ballpark.")
 
