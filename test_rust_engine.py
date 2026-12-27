@@ -11,6 +11,9 @@ import cozy_chess as cc
 
 import common
 from nnue import mcts, network
+from test_minimax import (MISSED_MATE, ONE_VISIT, TWO_VISITS,
+                          check_repetition_rule, material_net, played,
+                          sparse_material_positions)
 
 try:
     import salmon_nnue_rs
@@ -25,12 +28,12 @@ def _skip():
     print("  (salmon_nnue_rs not built - skipped)")
 
 
-def _make_engine(quant=False, tree_reuse=False):
+def _make_engine(quant=False, tree_reuse=False, net=_NET):
     def b(a):
         return np.ascontiguousarray(a, dtype=np.float32).tobytes()
     return salmon_nnue_rs.RustEngine(
-        b(_NET.ft_w), b(_NET.ft_b), b(_NET.l1_w), b(_NET.l1_b),
-        b(_NET.v_w), float(_NET.v_b), b(_NET.p_w), b(_NET.p_b), quant,
+        b(net.ft_w), b(net.ft_b), b(net.l1_w), b(net.l1_b),
+        b(net.v_w), float(net.v_b), b(net.p_w), b(net.p_b), quant,
         tree_reuse)
 
 
@@ -246,6 +249,19 @@ def test_mcts_legal_and_null():
     assert eng.search(mated, [], 1.0, None)[0] == "0000"
 
 
+#uci.rs carries its own copy of the terminal rules. A terminal root is never
+#expanded, so empty root stats mean the Rust search saw a finished game.
+def test_terminal_parity():
+    if not AVAILABLE:
+        return _skip()
+    eng = _make_engine()
+    for board in sparse_material_positions():
+        fen = board.fen()
+        py = common.terminal_result(cc.Board.from_fen(fen)) is not None
+        rs = not eng.root_stats(fen, [], 1)
+        assert py == rs, f"terminal mismatch at {fen}: py={py} rs={rs}"
+
+
 def test_mcts_time_budget():
     if not AVAILABLE:
         return _skip()
@@ -259,6 +275,40 @@ def test_mcts_time_budget():
     assert sims > 0
 
 
+def test_mcts_repetition_rule():
+    if not AVAILABLE:
+        return _skip()
+    import math
+    eng = _make_engine(net=material_net())
+    check_repetition_rule(lambda board, history: eng.search(
+        board.fen(), history, math.inf, 1500)[0])
+
+
+#The same game with one tree carried from move to move, as SalmonNNUE plays it:
+#statistics gathered under the older, shorter history must neither bring the bug
+#back nor hide the real threefold. A policy bias makes the engine choose Ra1
+#itself, so the a1a2 search starts from that reused subtree.
+def test_tree_reuse_repetition():
+    if not AVAILABLE:
+        return _skip()
+    import math
+    net = material_net()
+    net.p_b[8 * 64 + 0] = 10        #a2a1
+    eng = _make_engine(net=net, tree_reuse=True)
+    for history_moves, takes_draw in [(ONE_VISIT, False), (TWO_VISITS, True)]:
+        board, history = played(MISSED_MATE, history_moves[:-2])
+        mv, _ = eng.search(board.fen(), history, math.inf, 6000)
+        assert mv == "a2a1", f"setup: expected Ra1, got {mv}"
+        board, history = played(MISSED_MATE, history_moves)
+        mv, _ = eng.search(board.fen(), history, math.inf, 200)
+        cold = _make_engine(net=net, tree_reuse=True)
+        cold.search(board.fen(), history, math.inf, 200)
+        _, visits = eng.cache_stats()
+        assert visits > cold.cache_stats()[1], "setup: tree was not reused"
+        assert (mv == "a1a2") == takes_draw, \
+            f"after {history_moves}: played {mv}"
+
+
 def test_mcts_repetition_scores_draw():
     if not AVAILABLE:
         return _skip()
@@ -270,7 +320,7 @@ def test_mcts_repetition_scores_draw():
     child = cc.Board.from_fen(board.fen())
     child.play(target)
     stats = dict((u, (v, vs)) for u, v, vs in
-                 eng.root_stats(board.fen(), [child.hash()], 200))
+                 eng.root_stats(board.fen(), [child.hash()] * 2, 200))
     visits, value_sum = stats["a2a3"]
     assert visits > 0
     assert value_sum == 0.0, f"repetition child value_sum={value_sum}, expected 0"

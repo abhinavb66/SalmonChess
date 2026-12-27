@@ -2,12 +2,18 @@
 #Runnable with pytest, or directly: `python test_minimax.py`
 
 import copy
+import itertools
 import math
+import random
 
+import chess
 import cozy_chess as cc
+import numpy as np
 
+import common
 import eval
 import minimax
+from nnue import network
 
 
 #Reference: quiescence with no alpha-beta pruning, mirroring minimax.quiescence.
@@ -129,6 +135,124 @@ def test_mate_score_is_ply_adjusted():
     assert minimax._evaluate_terminal(mate, 1) == -(minimax.MATE - 1)
     assert minimax._evaluate_terminal(mate, 3) == -(minimax.MATE - 3)
     assert minimax._evaluate_terminal(mate, 1) < minimax._evaluate_terminal(mate, 3)
+
+
+#Guard: the draw/mate rules at their edges, above all mate against fifty-move.
+def test_terminal_result_edge_cases():
+    cases = [
+        ("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", "loss"),             #mate
+        ("7k/6Q1/6K1/8/8/8/8/8 b - - 100 80", "loss"),          #mate beats fifty-move
+        ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", "draw"),             #stalemate
+        ("4k3/8/8/8/8/8/8/R3K3 w - - 99 80", None),             #one short of fifty-move
+        ("4k3/8/8/8/8/8/8/R3K3 w - - 100 80", "draw"),          #fifty-move
+        ("4k3/8/8/8/8/8/8/R3K2r w - - 100 80", "draw"),         #in check with evasions, fifty-move
+        ("4k3/8/8/8/8/8/8/R3K2r w - - 0 1", None),              #in check
+        ("4k3/8/8/8/8/8/8/4KB2 w - - 0 1", "draw"),             #insufficient material
+    ]
+    for fen, expected in cases:
+        assert common.terminal_result(cc.Board.from_fen(fen)) == expected, fen
+
+
+#Every mix of up to three minor pieces (either colour, bishops on either square
+#colour), plus four-bishop sets and a few with a pawn/rook/queen, placed at
+#random in legal positions. Shared with the Rust parity test.
+def sparse_material_positions(per_mix=6, seed=0):
+    rng = random.Random(seed)
+    light = [s for s in chess.SQUARES if chess.BB_SQUARES[s] & chess.BB_LIGHT_SQUARES]
+    dark = [s for s in chess.SQUARES if s not in light]
+    kinds = [(c, k) for c in chess.COLORS for k in ("N", "Bl", "Bd")]
+    mixes = [m for n in range(4)
+             for m in itertools.combinations_with_replacement(kinds, n)]
+    bishops = [k for k in kinds if k[1] != "N"]
+    mixes += list(itertools.combinations_with_replacement(bishops, 4))
+    mixes += [((c, k),) + extra for c in chess.COLORS for k in "PRQ"
+              for extra in ((), ((not c, "Bl"),), ((c, "N"),))]
+    for mix in mixes:
+        found = 0
+        while found < per_mix:
+            board = chess.Board(None)
+            board.turn = rng.choice(chess.COLORS)
+            pieces = [(chess.WHITE, "K"), (chess.BLACK, "K")] + list(mix)
+            for color, kind in pieces:
+                pool = {"Bl": light, "Bd": dark,
+                        "P": range(8, 56)}.get(kind, chess.SQUARES)
+                sq = rng.choice([s for s in pool if board.piece_at(s) is None])
+                board.set_piece_at(sq, chess.Piece(
+                    chess.PIECE_SYMBOLS.index(kind[0].lower()), color))
+            if board.is_valid():
+                found += 1
+                yield board
+
+
+def test_insufficient_material_matches_python_chess():
+    for board in sparse_material_positions():
+        got = common.insufficient_material(cc.Board.from_fen(board.fen()))
+        assert got == board.is_insufficient_material(), board.fen()
+
+
+#Repetition fixtures, shared with the other engines' tests. White is a bishop
+#down, and ...Re1 is mate in P. The game went P Kh8 Ra1 Kg8, so a1a2 returns to
+#P: once that is only P's second occurrence and Black is free to mate; after a
+#further lap of the same moves it is a real threefold and saves White.
+MISSED_MATE = "4r1k1/1b3ppp/8/8/8/8/R4PPP/6K1 b - - 0 1"
+ONE_VISIT = ["g8h8", "a2a1", "h8g8"]
+TWO_VISITS = ONE_VISIT + ["a1a2"] + ONE_VISIT
+
+
+#(board, history) after playing moves, built as common.run_uci_loop builds them:
+#history holds the positions before the current one.
+def played(fen, moves):
+    board, history = cc.Board.from_fen(fen), []
+    for uci in moves:
+        history.append(board.hash())
+        board.play(common.from_uci(board, uci))
+    return board, history
+
+
+#A net whose value is just the material balance for the side to move, so the
+#net engines know who is winning without using a trained artifact.
+def material_net():
+    ft_w = np.zeros((network.FEATURES, network.ACC_SIZE))
+    for side in (0, 1):             #unit 0 sums own material, unit 1 the enemy's
+        for piece, value in enumerate((1, 3, 3, 5, 9)):
+            start = side * 384 + piece * 64
+            ft_w[start:start + 64, side] = value / 50
+    l1_w = np.zeros((2 * network.ACC_SIZE, network.L1_SIZE))
+    l1_w[0, 0], l1_w[1, 0] = 1, -1
+    l1_b = np.zeros(network.L1_SIZE)
+    l1_b[0] = 0.5
+    v_w = np.zeros(network.L1_SIZE)
+    v_w[0] = 8
+    return network.Net(
+        ft_w, np.zeros(network.ACC_SIZE), l1_w, l1_b, v_w, -4,
+        np.zeros((2 * network.ACC_SIZE, network.POLICY_SIZE)),
+        np.zeros(network.POLICY_SIZE))
+
+
+#The three cases every engine must get right; best(board, history) is its move.
+def check_repetition_rule(best):
+    board, history = played(MISSED_MATE, ONE_VISIT)
+    move = best(board, history)
+    assert move != "a1a2", "took a second occurrence for a draw and allows mate"
+    #the root counts as visited anyway, so including it in history is harmless
+    assert best(board, history + [board.hash()]) != "a1a2"
+
+    board, history = played(MISSED_MATE, TWO_VISITS)
+    move = best(board, history)
+    assert move == "a1a2", f"losing side missed a real threefold: {move}"
+
+    #A rook up: a move that would complete a threefold throws the win away
+    board = cc.Board.from_fen("7k/8/8/8/8/8/R7/K7 w - - 0 1")
+    natural = best(board, [])
+    child = copy.copy(board)
+    child.play(common.from_uci(board, natural))
+    assert best(board, [child.hash()]) == natural, "one visit is not a draw"
+    assert best(board, [child.hash()] * 2) != natural, "winning side drew"
+
+
+def test_bestmove_repetition_rule():
+    check_repetition_rule(lambda board, history: minimax.bestMove(
+        board, depth=3, time=math.inf, history=history))
 
 
 def test_quiescence_quiet_position_is_static():
