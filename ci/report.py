@@ -14,7 +14,12 @@ from ci import matrix  # noqa: E402
 MARKER = "<!-- engine-ci-report -->"
 _REFS = (("pr", "PR"), ("base", "main"))
 #"1 s/move" mirrors GAUNTLET_SALMON_TIME in .github/workflows/engine-ci.yml
-_TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)"}
+_TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)",
+          "pure": "SalmonPure (1 s/move)"}
+#(speed key, speed unit, signature key, signature label) of each engine's bench.py data
+_AB_BENCH = ("nps", "nps", "nodes", "Fixed-depth-5 node count")
+_BENCH = {"salmon": _AB_BENCH, "pure": _AB_BENCH,
+          "nnue": ("sims_per_s", "sims/s", "signature", "Fixed-sims signature")}
 
 def load_gauntlet(results_dir):
     out = {}
@@ -90,7 +95,7 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
         else:
             diff = "n/a"
         reps = {ref: [r[eng] for r in bench.get(ref, []) if r.get(eng)] for ref, _ in _REFS}
-        bkey, bname = ("nps", "nodes") if eng == "salmon" else ("sims_per_s", "signature")
+        bkey, unit, bname, what = _BENCH[eng]
         #main missing means bench.py can't drive main's engine API (workflow writes {}): not a failure
         ok = ok and bool(reps["pr"])
         sp = {ref: _spread(reps[ref], bkey) for ref, _ in _REFS}
@@ -100,14 +105,13 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
                   "| | PR | main | diff |", "|---|---|---|---|",
                   "| Elo vs Stockfish | %s | %s | %s |" % (_fmt_elo(pr), _fmt_elo(base), diff),
                   "| Speed (%s, median (min–max)) | %s | %s | %s |" % (
-                      "nps" if eng == "salmon" else "sims/s", _fmt_speed(sp["pr"]),
+                      unit, _fmt_speed(sp["pr"]),
                       base_speed, _speed_diff(sp["pr"], sp["base"])),
                   ""]
         for ref, label in _REFS:
             lines.append("%s per anchor: %s  " % (label, " · ".join(
                 "%d %g/%d" % (a, sum(data[ref].get(a, [])), len(data[ref].get(a, [])))
                 for a in anchors)))
-        what = "Fixed-depth-5 node count" if eng == "salmon" else "Fixed-sims signature"
         lines += ["", "%s: %s" % (what, _same(det["pr"], det["base"])), ""]
     cpu = next((r["cpu"] for ref, _ in _REFS for r in bench.get(ref, []) if r.get("cpu")), "unknown")
     lines.append("Games: %d/%d played. Runner: %s." % (played, planned, cpu))

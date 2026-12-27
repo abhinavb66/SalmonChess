@@ -6,6 +6,7 @@ from fnmatch import fnmatch
 ENGINES = {
     "salmon": {"script": "Salmon.py", "anchors": [1800, 2000, 2200]},
     "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
+    "pure": {"script": "SalmonPure.py", "anchors": [1800, 2000, 2200]},
 }
 #Games per (engine, ref, anchor) job. Measured on the first run (2026-12-20,
 #2 workers, 1 s/move): 60 games took 29-45 min on most runners but up to 71 min
@@ -16,8 +17,11 @@ _SHARED = ["gauntlet.py", "requirements.txt", ".github/workflows/engine-ci.yml",
 _PATHS = {
     "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py"],
     "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],
+    #borrows minimax's search helpers, eval's piece values and SalmonNNUE's net loading
+    "pure": ["SalmonPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
+             "nnue/alphabeta.py", "nnue/network.py", "nets/*", "common.py"],
 }
-_EXCLUDE = {"nnue": ["nnue/training/*"]}
+_EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py"]}
 
 def engines_touched(paths):
     out = []
