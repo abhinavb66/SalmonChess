@@ -4,21 +4,32 @@
 #transposition table, killer/history ordering) but scores leaves with the net
 #instead of eval.eval_board, and threads an incrementally-updated
 #nnue.network.Accumulator down the tree (one Accumulator.play per move). Unlike
-#nnue/mcts.py there is no tree of visit statistics and no policy head: the value
-#head alone drives a plain alpha-beta. Net.eval_cp is side-to-move relative, so
-#there is no minimax._sign here. The stateless helpers and constants are
-#imported from minimax; the mutable TT/killer/history state is this module's own.
+#nnue/mcts.py there is no tree of visit statistics and, by default, no policy
+#head: the value head alone drives a plain alpha-beta. Net.eval_cp is
+#side-to-move relative, so there is no minimax._sign here. The stateless helpers
+#and constants are imported from minimax; the mutable TT/killer/history state is
+#this module's own.
 
 import copy
 import math
+import os
 import time as _time
+
+import numpy as np
 
 from common import to_uci, repeated_positions
 import minimax
-from nnue.network import Accumulator
+from nnue.network import Accumulator, policy_index
 from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
                      _MAX_PLY, _Timeout, _is_capture, _mvv_lva, _victim_value,
                      _evaluate_terminal, _tt_store_score, _tt_load_score)
+
+#Experiment switch, off so SalmonPure stays "pure": rank quiet moves by the
+#policy head (added to log history) at nodes with at least POLICY_MIN_DEPTH
+#remaining. Depth 1 nodes are too many to repay the cost.
+POLICY_ORDERING = os.environ.get("SALMON_PURE_POLICY") == "1"
+POLICY_MIN_DEPTH = 2
+_policy_cache = (None, None)    #(net, its policy weights transposed)
 
 nodes = 0                       #positions visited in the current search
 _tt = {}                        #zobrist key -> (depth, value, flag, best_move)
@@ -35,8 +46,23 @@ def reset():
         k[0] = k[1] = None
 
 
+#Policy logits {move: logit} for the legal moves, or None where ordering does
+#not use them. Gathers only those rows from a transposed copy of the head, which
+#is several times cheaper than the full [512,4096] product.
+def _policy(net, acc, board, depth):
+    global _policy_cache
+    if not POLICY_ORDERING or depth < POLICY_MIN_DEPTH:
+        return None
+    if _policy_cache[0] is not net:
+        _policy_cache = (net, np.ascontiguousarray(net.p_w.T))
+    moves = list(board.generate_moves())
+    idx = [policy_index(board, m) for m in moves]
+    logits = _policy_cache[1][idx] @ net._hidden(acc, board.side_to_move()) + net.p_b[idx]
+    return dict(zip(moves, logits.tolist()))
+
+
 #Local copies of minimax's ordering helpers (those write minimax's globals).
-def _ordered_moves(board, hint_move=None, ply=None):
+def _ordered_moves(board, hint_move=None, ply=None, policy=None):
     killers = _killers[ply] if (ply is not None and ply < _MAX_PLY) else ()
     stm = board.side_to_move()
 
@@ -47,8 +73,10 @@ def _ordered_moves(board, hint_move=None, ply=None):
             return 2_000_000 + _mvv_lva(board, m)
         if m in killers:
             return 1_000_000
-        return min(_history.get((stm, board.piece_on(m.from_square), int(m.to_square)), 0),
-                   999_999)
+        h = _history.get((stm, board.piece_on(m.from_square), int(m.to_square)), 0)
+        if policy is not None:
+            return math.log1p(h) + policy[m]
+        return min(h, 999_999)
 
     return sorted(board.generate_moves(), key=score, reverse=True)
 
@@ -159,7 +187,7 @@ def negamax(board, acc, net, depth, alpha, beta, ply=0, deadline=None, delta=Tru
     best_move = None
     seen.add(h)
     try:
-        for move in _ordered_moves(board, tt_move, ply):
+        for move in _ordered_moves(board, tt_move, ply, _policy(net, acc, board, depth)):
             child = copy.copy(board)
             child.play(move)
             score = -negamax(child, acc.play(net, board, move, child), net, depth - 1,
@@ -195,7 +223,7 @@ def search_root(board, acc, net, depth, deadline=None, pv_move=None, seen=None):
     if seen is None:
         seen = set()
     alpha, beta = -INF, INF
-    moves = _ordered_moves(board, pv_move, 0)
+    moves = _ordered_moves(board, pv_move, 0, _policy(net, acc, board, depth))
     best_move = moves[0]
     best_score = -INF
     h = board.hash()

@@ -59,6 +59,16 @@ def _plain_negamax(board, depth, ply=0):
     return best
 
 
+#Run fn with the policy-ordering flag set, restoring the default afterwards.
+def _with_policy(fn):
+    prev = alphabeta.POLICY_ORDERING
+    alphabeta.POLICY_ORDERING = True
+    try:
+        return fn()
+    finally:
+        alphabeta.POLICY_ORDERING = prev
+
+
 def _ab(board, depth, **kw):
     return alphabeta.negamax(board, Accumulator.from_board(NET, board), NET, depth,
                              -INF, INF, **kw)
@@ -83,6 +93,11 @@ def test_alpha_beta_equals_reference():
             ab = _ab(board, depth, delta=False, use_tt=False)
             ref = _plain_negamax(board, depth)
             assert abs(ab - ref) <= 1, f"depth {depth} {board.fen()}: alpha-beta {ab} != reference {ref}"
+            #Policy ordering (used from depth 2 up) must not change the exact value.
+            if depth >= alphabeta.POLICY_MIN_DEPTH:
+                alphabeta.reset()
+                on = _with_policy(lambda: _ab(board, depth, delta=False, use_tt=False))
+                assert abs(on - ref) <= 1, f"policy, depth {depth} {board.fen()}: {on} != reference {ref}"
 
 
 #Guard 2: quiescence's own alpha-beta pruning must not change its value.
@@ -136,6 +151,20 @@ def test_scores_stay_below_mate():
         alphabeta.reset()
         score = alphabeta.negamax(board, Accumulator.from_board(net2, board), net2, 2, -INF, INF)
         assert abs(score) < minimax.MATE_THRESHOLD, f"v_b={sign * 1e6:g}: {score}"
+
+
+#The flag orders quiet moves by the policy head, and only when switched on.
+def test_policy_orders_quiet_moves():
+    net = network.make_random_net(0)
+    board = cc.Board()
+    target = from_uci(board, "h2h3")
+    net.p_b[network.policy_index(board, target)] = 50.0
+    acc = Accumulator.from_board(net, board)
+    alphabeta.reset()
+    order = lambda: alphabeta._ordered_moves(board, policy=alphabeta._policy(net, acc, board, 2))
+    assert not alphabeta.POLICY_ORDERING
+    assert order()[0] != target
+    assert _with_policy(order)[0] == target
 
 
 def test_returns_legal_move():
