@@ -69,7 +69,7 @@ def _patched(sans, **settings):
 
 def _work(tasks):
     q = queue.Queue()
-    for t in tasks:
+    for t in tasks + [None]:  #run() ends each worker's tasks with None
         q.put(t)
     gauntlet._worker(q, threading.Lock())
 
@@ -150,8 +150,12 @@ def test_h2h_writes_a_pgn_per_game():
     assert first["WhiteTimeControl"] == first["BlackTimeControl"] == "2s/move"
 
 #run() with threads for processes: the same on every platform, and patchable
+class _Queue(queue.Queue):
+    def cancel_join_thread(self):
+        pass
+
 class _Threads:
-    Queue = queue.Queue
+    Queue = _Queue
     Lock = threading.Lock
 
     def __init__(self, on_start):
@@ -329,6 +333,64 @@ def test_engines_receive_the_opening_as_history():
         with open(log) as f:
             sent = f.read().splitlines()
     assert "position startpos moves " + " ".join(m.uci() for m in moves) in sent
+
+#A multiprocessing queue's get_nowait also raises Empty while tasks are left:
+#when another worker holds its read lock, or the feeder hasn't written them yet
+class _ContendedQueue(_Queue):
+    def get_nowait(self):
+        raise queue.Empty
+
+def test_workers_dont_quit_on_a_momentarily_empty_queue():
+    with tempfile.TemporaryDirectory() as d:
+        results = os.path.join(d, "r.jsonl")
+        threads = _Threads(lambda: None)
+        threads.Queue = _ContendedQueue
+        with _patched("", RESULTS=results, ANCHORS=[2000], GAMES_PER_ANCHOR=6, WORKERS=2,
+                      play_game=_fake_game, mp=threads):
+            gauntlet.run()  #exits 1 if a game went unplayed
+        with open(results) as f:
+            assert sorted(json.loads(l)["game"] for l in f) == list(range(6))
+
+def test_run_fails_without_hanging_when_every_worker_crashes():
+    def crash(*args):
+        raise _Killed
+
+    with tempfile.TemporaryDirectory() as d:
+        threads = _Threads(lambda: None)
+        threads.Queue = _ContendedQueue
+        with _patched("", RESULTS=os.path.join(d, "r.jsonl"), ANCHORS=[2000],
+                      GAMES_PER_ANCHOR=6, WORKERS=2, play_game=crash, mp=threads):
+            try:
+                gauntlet.run()
+            except SystemExit as e:
+                assert e.code == 1
+            else:
+                raise AssertionError("unplayed games must fail the run")
+
+#An engine left running has a non-daemon thread in python-chess, which keeps a
+#crashed worker alive, so run() waits for it forever
+def test_worker_quits_the_engine_it_started_if_the_other_fails():
+    opened, quits = [], []
+
+    class Engine(_Scripted):
+        def quit(self):
+            quits.append(1)
+
+    def popen(cmd):
+        if opened:
+            raise FileNotFoundError(cmd)
+        opened.append(cmd)
+        return Engine("")
+
+    with _patched(""):
+        chess.engine.SimpleEngine.popen_uci = popen
+        try:
+            _work([(2000, 0)])
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("a worker without Stockfish must crash")
+    assert opened and quits == [1]
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

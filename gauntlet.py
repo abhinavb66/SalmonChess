@@ -29,7 +29,6 @@ import itertools
 import json
 import math
 import os
-import queue
 import sys
 import multiprocessing as mp
 
@@ -198,16 +197,16 @@ def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit, opening=(
 #Worker process: drain tasks from the queue, append each result under the lock.
 def _worker(task_q, lock):
     openings = load_openings(OPENINGS_FILE)
-    salmon = chess.engine.SimpleEngine.popen_uci(SALMON)
-    stockfish = chess.engine.SimpleEngine.popen_uci(STOCKFISH)
     salmon_limit = _salmon_limit()
     sf_limit = chess.engine.Limit(time=SF_TIME)
+    salmon = chess.engine.SimpleEngine.popen_uci(SALMON)
+    stockfish = None
     try:
-        while True:
-            try:
-                anchor, gidx = task_q.get_nowait()
-            except queue.Empty:
-                break
+        #inside the try: an engine left running keeps a crashed worker alive
+        stockfish = chess.engine.SimpleEngine.popen_uci(STOCKFISH)
+        #a blocking get up to an end marker: get_nowait raises Empty on a
+        #non-empty queue while another worker is reading it
+        for anchor, gidx in iter(task_q.get, None):
             stockfish.configure({"UCI_LimitStrength": True, "UCI_Elo": anchor})
             salmon_white = (gidx % 2 == 0)
             opening = opening_for(openings, gidx)
@@ -229,7 +228,8 @@ def _worker(task_q, lock):
                   f"{plies}p {term}", flush=True)
     finally:
         salmon.quit()
-        stockfish.quit()
+        if stockfish:
+            stockfish.quit()
 
 
 def _records():
@@ -278,8 +278,10 @@ def run():
         return
 
     task_q = mp.Queue()
-    for t in tasks:
+    for t in tasks + [None] * n_workers:  #one end marker each
         task_q.put(t)
+    #if every worker crashes, don't wait at exit to flush what nobody will read
+    task_q.cancel_join_thread()
     lock = mp.Lock()
     procs = [mp.Process(target=_worker, args=(task_q, lock)) for _ in range(n_workers)]
     for p in procs:
