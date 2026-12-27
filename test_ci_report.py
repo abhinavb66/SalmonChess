@@ -77,6 +77,9 @@ def test_load_gauntlet_skips_bad_lines_and_names():
             f.write('{"anchor": 1800, "score": 1.0}\n{"anchor": 18\n{"anchor": 1800}\n')
         open(os.path.join(d, "stray.jsonl"), "w").close()
         open(os.path.join(d, "notes.txt"), "w").close()
+        os.mkdir(os.path.join(d, "salmon-pr-1800-pgn"))  #gauntlet.py's PGNs sit beside the jsonl
+        with open(os.path.join(d, "salmon-pr-1800-pgn", "1800-g001.pgn"), "w") as f:
+            f.write('[Result "1-0"]\n\n1. e4 1-0\n')
         assert report.load_gauntlet(d) == {("salmon", "pr"): {1800: [1.0]}}
 
 def test_render_nnue():
