@@ -4,7 +4,13 @@ function read(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 
-export const loadSettings = () => ({...DEFAULTS, ...read("salmon.settings")});
+const clampMovetime = (v) => Math.min(5000, Math.max(100, parseInt(v, 10) || DEFAULTS.movetimeMs));
+
+//stored values get the dialog's limits too: they may be stale or hand-edited
+export const loadSettings = () => {
+  const s = {...DEFAULTS, ...read("salmon.settings")};
+  return {...s, movetimeMs: clampMovetime(s.movetimeMs)};
+};
 export const saveSettings = (s) => localStorage.setItem("salmon.settings", JSON.stringify(s));
 export const loadLastSetup = () => read("salmon.lastSetup");
 export const saveLastSetup = (setup) => {
@@ -24,7 +30,7 @@ export function initSettingsDialog({onChange, onLoadFen}) {
   };
   const change = () => {
     const s = {
-      movetimeMs: Math.min(5000, Math.max(100, parseInt(mt.value, 10) || DEFAULTS.movetimeMs)),
+      movetimeMs: clampMovetime(mt.value),
       pieces: pieces.value,
       theme: theme.value,
     };

@@ -1,12 +1,16 @@
 """Tests for the Flask UI server state payload (fake engines, no subprocesses)."""
 
+import json
 import os
+import shutil
+import subprocess
 import sys
 
 import chess
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "UI"))
 import server  # noqa: E402
+import uci_client  # noqa: E402
 
 
 class FakeUCIClient:
@@ -201,6 +205,77 @@ def test_undo_after_promotion_restores_pawn():
     assert c.post("/api/move", json={"uci": "e7e8q"}).get_json()["material"] == 9
     s = c.post("/api/undo").get_json()
     assert s["fen"] == fen and s["material"] == 1 and s["plies"] == []
+
+
+def test_non_numeric_movetime_rejected():
+    c = client(); c.post("/api/new_game", json={"mode": "human_vs_human"})
+    c.post("/api/move", json={"uci": "e2e4"})
+    for bad in ["fast", "500", None, True, [500], float("nan"), float("inf")]:
+        r = c.post("/api/new_game", json={"mode": "human_vs_human", "movetime_ms": bad})
+        assert r.status_code == 400, bad
+        assert "movetime_ms" in r.get_json()["error"], bad
+    assert c.get("/api/state").get_json()["history"] == ["e2e4"]
+
+
+def test_movetime_clamped_to_settings_limits():
+    c = client()
+    for sent, used in [(-5, 100), (0, 100), (100, 100), (750.9, 750), (5000, 5000),
+                       (10 ** 30, 5000), (1e300, 5000)]:
+        r = c.post("/api/new_game", json={"mode": "human_vs_human", "movetime_ms": sent})
+        assert r.status_code == 200 and server.state["movetime_ms"] == used, sent
+    c.post("/api/new_game", json={"mode": "human_vs_human"})
+    assert server.state["movetime_ms"] == 1000
+
+
+def test_stored_movetime_is_limited():
+    node = shutil.which("node")
+    if node is None:
+        print("skip test_stored_movetime_is_limited (no node)")
+        return
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "UI", "static", "js", "settings.js")
+    #settings.js has no imports, so it loads from a data: URL with a stub localStorage
+    script = """
+      const {readFileSync} = await import("node:fs");
+      const src = readFileSync(process.argv[1], "utf8");
+      const m = await import("data:text/javascript," + encodeURIComponent(src));
+      const out = [];
+      for (const stored of JSON.parse(process.argv[2])) {
+        globalThis.localStorage = {getItem: () => stored};
+        out.push(m.loadSettings().movetimeMs);
+      }
+      console.log(JSON.stringify(out));
+    """
+    stored = [None, "not json", "{}"] + [json.dumps({"movetimeMs": v})
+                                         for v in (-5, 50, 750, 99999, "abc", None, "300")]
+    out = subprocess.run([node, "--input-type=module", "-e", script, path, json.dumps(stored)],
+                         capture_output=True, text=True, check=True, timeout=30).stdout
+    assert json.loads(out) == [1000, 1000, 1000, 100, 100, 750, 5000, 1000, 1000, 300]
+
+
+def test_failed_handshake_kills_engine_process():
+    made = []
+    real = subprocess.Popen
+
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    uci_client.subprocess.Popen = spy
+    try:
+        silent = [sys.executable, "-c", "import time; time.sleep(60)"]
+        try:
+            uci_client.UCIClient(cmd=silent, read_timeout=0.3)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("handshake should time out")
+        assert made[0].poll() is not None, "engine process still running"
+    finally:
+        uci_client.subprocess.Popen = real
+        for p in made:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
 
 
 if __name__ == "__main__":
