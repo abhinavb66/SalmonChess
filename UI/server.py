@@ -66,6 +66,20 @@ def _new_state():
 
 state = _new_state()
 
+#same limits as the settings dialog (static/js/settings.js)
+MOVETIME_MIN_MS, MOVETIME_MAX_MS = 100, 5000
+
+
+def _movetime_ms(value):
+    """Whole milliseconds within the limits, or None if value isn't a finite number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    #out of range is clamped rather than rejected, as the dialog does
+    return int(min(MOVETIME_MAX_MS, max(MOVETIME_MIN_MS, value)))
+
+
 PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 
 
@@ -259,7 +273,9 @@ def api_new_game():
     engine_black_id = data.get("engine_black_id",
                                legacy_id or state["engine_black_id"])
     fen = data.get("fen")
-    movetime_ms = int(data.get("movetime_ms", 1000))
+    movetime_ms = _movetime_ms(data.get("movetime_ms", 1000))
+    if movetime_ms is None:
+        return jsonify({"error": "movetime_ms must be a number of milliseconds"}), 400
 
     if mode not in ("human_vs_engine", "human_vs_human", "engine_vs_engine"):
         return jsonify({"error": f"unknown mode: {mode}"}), 400
