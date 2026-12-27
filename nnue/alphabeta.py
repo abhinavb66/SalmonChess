@@ -27,6 +27,8 @@ from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
 #Experiment switch, off so SalmonNNUEPure stays "pure": rank quiet moves by the
 #policy head (added to log history) at nodes with at least POLICY_MIN_DEPTH
 #remaining. Depth 1 nodes are too many to repay the cost.
+#The Rust port has no policy ordering, so switching it on also selects this
+#search.
 POLICY_ORDERING = os.environ.get("SALMON_NNUE_PURE_POLICY") == "1"
 POLICY_MIN_DEPTH = 2
 _policy_cache = (None, None)    #(net, its policy weights transposed)

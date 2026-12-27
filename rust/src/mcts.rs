@@ -13,7 +13,7 @@ use cozy_chess::{Board, Move};
 //on them. A cheap multiplicative mix spreads the bits well enough for a set
 //that holds at most one search path.
 #[derive(Default)]
-struct U64Hasher(u64);
+pub(crate) struct U64Hasher(u64);
 impl Hasher for U64Hasher {
     fn finish(&self) -> u64 {
         self.0
@@ -25,7 +25,7 @@ impl Hasher for U64Hasher {
         self.0 = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
 }
-type SeenSet = HashSet<u64, BuildHasherDefault<U64Hasher>>;
+pub(crate) type SeenSet = HashSet<u64, BuildHasherDefault<U64Hasher>>;
 
 use crate::net::{Accumulator, Net};
 use crate::uci::{self, Terminal};
@@ -234,6 +234,19 @@ fn simulate(tree: &mut Tree, idx: usize, net: &Net, seen: &mut SeenSet) -> f64 {
     v
 }
 
+//History positions count as draws only once seen twice (a real threefold), as
+//in common.repeated_positions.
+pub(crate) fn repeated_positions(history: &[u64]) -> SeenSet {
+    let mut once: SeenSet = SeenSet::default();
+    let mut twice: SeenSet = SeenSet::default();
+    for &h in history {
+        if !once.insert(h) {
+            twice.insert(h);
+        }
+    }
+    twice
+}
+
 //Build (or adopt) the root and run simulations until the cap or deadline.
 //Returns the tree (root at index 0, expanded after >=1 simulation) and the
 //number of simulations run in THIS call (a promoted root keeps old visits).
@@ -251,15 +264,7 @@ fn run(
         tree.arena[0].state = Some(Box::new(NodeState { board: board.clone(), acc }));
     }
 
-    //History positions count as draws only once seen twice (a real threefold),
-    //as in common.repeated_positions.
-    let mut once: SeenSet = SeenSet::default();
-    let mut seen: SeenSet = SeenSet::default();
-    for &h in history {
-        if !once.insert(h) {
-            seen.insert(h);
-        }
-    }
+    let mut seen = repeated_positions(history);
     seen.insert(board.hash());
 
     let mut sims: u64 = 0;

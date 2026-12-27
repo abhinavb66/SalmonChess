@@ -2,7 +2,7 @@
 name = "salmon-nnue-rs"
 version = "0.1.0"
 edition = "2021"
-description = "Rust hot loop (NNUE inference + PUCT MCTS) for the SalmonNNUE chess engine"
+description = "Rust hot loops (NNUE inference, PUCT MCTS, alpha-beta) for the SalmonChess engines"
 
 [lib]
 name = "salmon_nnue_rs"

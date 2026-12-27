@@ -99,10 +99,11 @@ def test_uci_smoke():
         _smoke(script, name_prefix)
 
 
-#Keep the pure-Python MCTS backend covered even when the Rust extension is
-#installed (SalmonNNUE prefers Rust otherwise).
+#Keep the pure-Python backends covered even when the Rust extension is
+#installed (SalmonNNUE and SalmonNNUEPure prefer Rust otherwise).
 def test_uci_smoke_python_backend():
     _smoke("SalmonNNUE.py", "SalmonNNUE", extra_env={"SALMON_NNUE_ENGINE": "python"})
+    _smoke("SalmonNNUEPure.py", "SalmonNNUEPure", extra_env={"SALMON_NNUE_PURE_ENGINE": "python"})
 
 
 #A game through the web UI's own client: every engine must parse the move list
