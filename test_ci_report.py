@@ -83,6 +83,15 @@ def test_render_nnue():
     assert "+25%" in md and "50.0k" in md and "changed (main a → PR b)" in md
     assert "2500 1/2" in md and "2100 1.5/2" in md and "Games: 12/12" in md
 
+def test_render_pure():
+    g = {("pure", ref): {a: _scores(2, 1) for a in (1800, 2000, 2200)} for ref in ("pr", "base")}
+    bench = {"pr": [{"pure": {"nps": 50000.0, "nodes": 7}, "cpu": "X"}],
+             "base": [{"pure": {"nps": 40000.0, "nodes": 9}, "cpu": "X"}]}
+    md, ok = report.render(["pure"], g, bench, 2, "abc1234")
+    assert ok and "### SalmonPure (1 s/move)" in md and "### Salmon (" not in md
+    assert "Speed (nps" in md and "+25%" in md and "50.0k" in md
+    assert "Fixed-depth-5 node count: changed (main 9 → PR 7)" in md and "Games: 12/12" in md
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

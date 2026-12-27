@@ -158,7 +158,9 @@ Linux runners):
 - `tests` — every `test_*.py`, with the Rust extension built (its import is
   asserted, so the parity tests really run).
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
-  `gauntlet.py`, `ci/**`, `requirements.txt` and the workflow touch both): a
+  `gauntlet.py`, `ci/**`, `requirements.txt` and the workflow touch all three;
+  SalmonPure also reruns when `minimax.py`, `eval.py`, `SalmonNNUE.py`,
+  `nnue/network.py` or `nets/**` change, since it borrows from them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
   benchmark of both trees (`ci/bench.py`). The harness always comes from the
   PR; only the engine under test is checked out at the other ref.
@@ -169,8 +171,10 @@ Linux runners):
 `tests` and `report` are required checks. `report` fails on crashes, missing
 games, missing bench data or failed jobs — never on a low rating; reading the
 numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
-bench and `report` passes quickly. Both engines play at 1 s/move (Stockfish
-0.3 s), one game per physical core: Salmon's usual fixed depth 6 takes ~15 s
+bench and `report` passes quickly. A PR touching all three engines runs 18
+gauntlet jobs, which with `tests` and `bench` is exactly GitHub's limit of 20
+concurrent jobs, so a fourth engine would queue. Every engine plays at 1 s/move
+(Stockfish 0.3 s), one game per physical core: Salmon's usual fixed depth 6 takes ~15 s
 a middlegame move, so ~5x fewer games would fit in the ~1 hour budget. The
 catch: Salmon's CI rating is not on the `nets/README.md` depth-6 scale — read
 it against the `main` baseline in the same report. Rerun from the Actions tab

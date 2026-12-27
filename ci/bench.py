@@ -1,5 +1,5 @@
 #Speed benchmark + search signature as JSON, for the engine CI report.
-#Run: python ci/bench.py --root <checkout> --engines salmon,nnue [--reps 3] --out bench.json
+#Run: python ci/bench.py --root <checkout> --engines salmon,nnue,pure [--reps 3] --out bench.json
 #Imports engine modules from --root only (not bench_speed/bench_mcts: they run
 #at import time and the base checkout's copies may differ).
 
@@ -15,7 +15,7 @@ import time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--root", default=".")
-ap.add_argument("--engines", default="salmon,nnue")
+ap.add_argument("--engines", default="salmon,nnue,pure")
 ap.add_argument("--reps", type=int, default=3)
 ap.add_argument("--out", required=True)
 args = ap.parse_args()
@@ -43,29 +43,43 @@ def cpu():
     return platform.processor()
 
 
-def bench_salmon():
-    import minimax
+#Fixed depth-5 alpha-beta: `search` is a module with bestMove and a nodes counter
+def bench_alphabeta(search, **kw):
     rates, nodes = [], 0
     for _ in range(REPS):
         n = t = 0
         for b in boards():
             t0 = time.perf_counter()
-            minimax.bestMove(b, depth=5, time=math.inf)
+            search.bestMove(b, depth=5, time=math.inf, **kw)
             t += time.perf_counter() - t0
-            n += minimax.nodes
+            n += search.nodes
         rates.append(n / t)
         nodes = n  #deterministic, identical every rep
     return {"nps": statistics.median(rates), "nodes": nodes}
 
 
-def bench_nnue():
+def bench_salmon():
+    import minimax
+    return bench_alphabeta(minimax)
+
+
+def bench_pure():
+    from nnue import alphabeta
+    return bench_alphabeta(alphabeta, net=default_net())
+
+
+def default_net():
     import SalmonNNUE
-    from nnue import network, rust_engine
+    from nnue import network
+    path = SalmonNNUE._DEFAULT_NET
+    return network.Net.load(path) if os.path.exists(path) else network.make_random_net(0)
+
+
+def bench_nnue():
+    from nnue import rust_engine
     if not rust_engine.AVAILABLE:
         sys.exit("salmon_nnue_rs not available; refusing to benchmark the Python fallback")
-    path = SalmonNNUE._DEFAULT_NET
-    net = network.Net.load(path) if os.path.exists(path) else network.make_random_net(0)
-    engine = rust_engine.make_engine(net, tree_reuse=False)
+    engine = rust_engine.make_engine(default_net(), tree_reuse=False)
     rates = []
     for _ in range(REPS):
         t = 0
@@ -86,6 +100,8 @@ if "salmon" in engines:
     out["salmon"] = bench_salmon()
 if "nnue" in engines:
     out["nnue"] = bench_nnue()
+if "pure" in engines:
+    out["pure"] = bench_pure()
 with open(args.out, "w") as f:
     json.dump(out, f, indent=2)
 print(json.dumps(out, indent=2))
