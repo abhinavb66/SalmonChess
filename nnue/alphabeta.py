@@ -16,7 +16,7 @@ import time as _time
 from common import to_uci
 import minimax
 from nnue.network import Accumulator
-from minimax import (MATE, MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
+from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
                      _MAX_PLY, _Timeout, _is_capture, _mvv_lva, _victim_value,
                      _evaluate_terminal, _tt_store_score, _tt_load_score)
 
