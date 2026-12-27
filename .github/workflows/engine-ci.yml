@@ -123,6 +123,8 @@ jobs:
           GAUNTLET_RESULTS: results/${{ matrix.engine }}-${{ matrix.ref }}-${{ matrix.anchor }}.jsonl
         run: |
           mkdir -p results
+          #SalmonNNUEPure was SalmonPure.py, which a base from before the rename still has
+          [ -f "$GAUNTLET_ENGINE" ] || GAUNTLET_ENGINE=${GAUNTLET_ENGINE/SalmonNNUEPure/SalmonPure}
           #one game per physical core
           export GAUNTLET_WORKERS=$(lscpu -p=Core | grep -v '^#' | sort -u | wc -l)
           echo "workers=$GAUNTLET_WORKERS cpu=$(lscpu | sed -n 's/^Model name: *//p')"

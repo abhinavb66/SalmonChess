@@ -15,7 +15,7 @@ MARKER = "<!-- engine-ci-report -->"
 _REFS = (("pr", "PR"), ("base", "main"))
 #"1 s/move" mirrors GAUNTLET_SALMON_TIME in .github/workflows/engine-ci.yml
 _TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)",
-          "pure": "SalmonPure (1 s/move)"}
+          "pure": "SalmonNNUEPure (1 s/move)"}
 #(speed key, speed unit, signature key, signature label) of each engine's bench.py data
 _AB_BENCH = ("nps", "nps", "nodes", "Fixed-depth-5 node count")
 _BENCH = {"salmon": _AB_BENCH, "pure": _AB_BENCH,

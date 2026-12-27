@@ -20,12 +20,12 @@ def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
 
-def test_salmon_pure_own_files_touch_only_it():
-    assert matrix.engines_touched(["SalmonPure.py"]) == ["pure"]
+def test_salmon_nnue_pure_own_files_touch_only_it():
+    assert matrix.engines_touched(["SalmonNNUEPure.py"]) == ["pure"]
     assert matrix.engines_touched(["nnue/alphabeta.py"]) == ["pure"]
 
-#SalmonPure borrows minimax's helpers, eval's piece values and SalmonNNUE's net
-def test_files_salmon_pure_shares_touch_both_engines():
+#SalmonNNUEPure borrows minimax's helpers, eval's piece values and SalmonNNUE's net
+def test_files_salmon_nnue_pure_shares_touch_both_engines():
     for p in ("minimax.py", "eval.py"):
         assert matrix.engines_touched([p]) == ["salmon", "pure"], p
     for p in ("SalmonNNUE.py", "nnue/network.py", "nets/salmon_nnue_v3.npz", "nets/README.md"):
@@ -39,12 +39,12 @@ def test_matrix_shape():
     m = matrix.gauntlet_matrix(["salmon", "nnue"])
     assert len(m) == 12
     assert {"engine": "salmon", "ref": "base", "anchor": 2000, "script": "Salmon.py"} in m
-    assert {"engine": "pure", "ref": "pr", "anchor": 2000, "script": "SalmonPure.py"} \
+    assert {"engine": "pure", "ref": "pr", "anchor": 2000, "script": "SalmonNNUEPure.py"} \
         in matrix.gauntlet_matrix(["pure"])
     assert matrix.gauntlet_matrix([]) == []
 
 def test_cli_prints_outputs_for_a_diff():
-    out = _cli("SalmonPure.py\n\n  README.md  \n")
+    out = _cli("SalmonNNUEPure.py\n\n  README.md  \n")
     assert sorted(out) == ["engines", "games", "matrix"]
     assert out["engines"] == '["pure"]'
     assert json.loads(out["matrix"]) == matrix.gauntlet_matrix(["pure"])

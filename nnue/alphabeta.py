@@ -24,10 +24,10 @@ from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
                      _MAX_PLY, _Timeout, _is_capture, _mvv_lva, _victim_value,
                      _evaluate_terminal, _tt_store_score, _tt_load_score)
 
-#Experiment switch, off so SalmonPure stays "pure": rank quiet moves by the
+#Experiment switch, off so SalmonNNUEPure stays "pure": rank quiet moves by the
 #policy head (added to log history) at nodes with at least POLICY_MIN_DEPTH
 #remaining. Depth 1 nodes are too many to repay the cost.
-POLICY_ORDERING = os.environ.get("SALMON_PURE_POLICY") == "1"
+POLICY_ORDERING = os.environ.get("SALMON_NNUE_PURE_POLICY") == "1"
 POLICY_MIN_DEPTH = 2
 _policy_cache = (None, None)    #(net, its policy weights transposed)
 

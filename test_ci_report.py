@@ -97,7 +97,7 @@ def test_render_pure():
     bench = {"pr": [{"pure": {"nps": 50000.0, "nodes": 7}, "cpu": "X"}],
              "base": [{"pure": {"nps": 40000.0, "nodes": 9}, "cpu": "X"}]}
     md, ok = report.render(["pure"], g, bench, 2, "abc1234")
-    assert ok and "### SalmonPure (1 s/move)" in md and "### Salmon (" not in md
+    assert ok and "### SalmonNNUEPure (1 s/move)" in md and "### Salmon (" not in md
     assert "Speed (nps" in md and "+25%" in md and "50.0k" in md
     assert "Fixed-depth-5 node count: changed (main 9 → PR 7)" in md and "Games: 12/12" in md
 

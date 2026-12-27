@@ -28,10 +28,10 @@
     "icon": "brain"
   },
   {
-    "id": "salmon_pure",
-    "label": "SalmonPure",
+    "id": "salmon_nnue_pure",
+    "label": "SalmonNNUEPure",
     "type": "builtin",
-    "script": "SalmonPure.py",
+    "script": "SalmonNNUEPure.py",
     "elo": 2060,
     "blurb": "Alpha-beta search scored by SalmonNNUE's network, no tree search or policy: a Stockfish-shaped NNUE engine.",
     "tags": [

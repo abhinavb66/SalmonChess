@@ -89,7 +89,7 @@ def _outputs(results):
 def test_worker_writes_a_pgn_per_game():
     with tempfile.TemporaryDirectory() as d:
         results = os.path.join(d, "salmon-pr-1800.jsonl")
-        with _patched(_FOOLS_MATE, RESULTS=results, ENGINE_SCRIPT="/x/engine/SalmonPure.py",
+        with _patched(_FOOLS_MATE, RESULTS=results, ENGINE_SCRIPT="/x/engine/SalmonNNUEPure.py",
                       SALMON_TIME="1.0", SF_TIME=0.3):
             _work([(1800, 0), (1800, 1)])
         records, games = _outputs(results)
@@ -97,14 +97,14 @@ def test_worker_writes_a_pgn_per_game():
     assert len(games) == 2 and sorted(r["pgn"] for r in records) == sorted(games)
     white, black = (games[r["pgn"]] for r in records)
     h = white.headers
-    assert (h["White"], h["Black"], h["BlackElo"]) == ("SalmonPure", "Stockfish", "1800")
+    assert (h["White"], h["Black"], h["BlackElo"]) == ("SalmonNNUEPure", "Stockfish", "1800")
     assert "WhiteElo" not in h
     assert (h["WhiteTimeControl"], h["BlackTimeControl"]) == ("1s/move", "0.3s/move")
     assert (h["Result"], h["Termination"], h["Reason"]) == ("0-1", "normal", "checkmate")
     assert h["Round"] == "1" and h["Event"] == "SalmonChess gauntlet"
     assert [m.uci() for m in white.mainline_moves()] == ["f2f3", "e7e5", "g2g4", "d8h4"]
     h = black.headers
-    assert (h["White"], h["Black"], h["WhiteElo"]) == ("Stockfish", "SalmonPure", "1800")
+    assert (h["White"], h["Black"], h["WhiteElo"]) == ("Stockfish", "SalmonNNUEPure", "1800")
     assert "BlackElo" not in h and h["Result"] == "0-1" and h["Round"] == "2"
     assert h["WhiteTimeControl"] == "0.3s/move"
     assert [r["score"] for r in records] == [0.0, 1.0]

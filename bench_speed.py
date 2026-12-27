@@ -43,13 +43,13 @@ minimax.bestMove(b, depth=64, time=2.0)
 el = time.monotonic() - t
 print(f"--- 2s budget from startpos ---\nnodes={minimax.nodes}  ({minimax.nodes / el:.0f} nps)")
 
-#SalmonPure: the same two blocks over alpha-beta + the NNUE value head.
+#SalmonNNUEPure: the same two blocks over alpha-beta + the NNUE value head.
 import SalmonNNUE
 from nnue import alphabeta
 from nnue.network import Accumulator
 
 net = SalmonNNUE._load_net()
-print("--- SalmonPure ---")
+print("--- SalmonNNUEPure ---")
 print("--- fixed depth 5 ---")
 for label, board in POSITIONS:
     alphabeta.reset()

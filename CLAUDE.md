@@ -15,7 +15,7 @@ correctness oracle, for the web UI, and for the training pipeline):
   a Monte Carlo Tree Search (an Lc0-shaped search with an NNUE-style net).
   Ships a Rust hot loop (`rust/`) that the engine prefers when built, with a
   pure-Python fallback so the repo works without a Rust toolchain.
-- **SalmonPure** (`SalmonPure.py`) — the "pure NNUE" shape: classical-style
+- **SalmonNNUEPure** (`SalmonNNUEPure.py`) — the "pure NNUE" shape: classical-style
   alpha-beta search (negamax, quiescence, TT, killers/history) scoring
   leaves with SalmonNNUE's value head via an incremental accumulator; no
   policy head, no tree. Pure Python/NumPy. Measured at 1 s/move on the CI
@@ -85,7 +85,7 @@ and all three are playable in the local web UI.
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
-- `SalmonPure.py` / `nnue/alphabeta.py` — thin entry point binding
+- `SalmonNNUEPure.py` / `nnue/alphabeta.py` — thin entry point binding
   `run_uci_loop` to `alphabeta.bestMove`; the search mirrors `minimax.py`
   (shared constants/helpers imported from it, own TT/killer/history state)
   but evaluates leaves with `Net.eval_cp` (side-to-move relative, so no
@@ -94,13 +94,13 @@ and all three are playable in the local web UI.
 - `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
   no build step) web app driving the engines over UCI as subprocesses
   (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
-  one opponent (Salmon, SalmonNNUE or SalmonPure) and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
+  one opponent (Salmon, SalmonNNUE or SalmonNNUEPure) and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
   keeps the `python-chess` game (per-ply SAN/material/eval swings, result
   reasons) and converts via FEN when calling `eval_board`.
 
 ## Conventions
 
-- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`, used by SalmonPure, and the MCTS value), which is already side-to-move relative, so SalmonPure's negamax uses it without `_sign`. The searches convert to the
+- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`, used by SalmonNNUEPure, and the MCTS value), which is already side-to-move relative, so SalmonNNUEPure's negamax uses it without `_sign`. The searches convert to the
   side-to-move convention (negamax `_sign`, MCTS value flip) internally.
 - Classical search pruning comes in two kinds: alpha-beta and quiescence
   cutoffs are *exact* (value-preserving); delta pruning is *heuristic*
@@ -123,7 +123,7 @@ Run an engine directly (speaks UCI on stdin/stdout):
 ```
 python3 Salmon.py
 python3 SalmonNNUE.py
-python3 SalmonPure.py
+python3 SalmonNNUEPure.py
 ```
 
 Run the web UI (the Lobby picks your opponent and colour):
@@ -140,7 +140,7 @@ python3 test_eval.py
 python3 test_minimax.py
 python3 test_nnue.py      # feature/accumulator/inference guards
 python3 test_mcts.py
-python3 test_alphabeta.py  # NNUE alpha-beta (SalmonPure) vs un-pruned reference
+python3 test_alphabeta.py  # NNUE alpha-beta (SalmonNNUEPure) vs un-pruned reference
 python3 test_uci.py       # UCI smoke test of all three entry points
 python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
 python3 test_gauntlet.py     # gauntlet rating math + shortfall detection
@@ -161,7 +161,7 @@ Linux runners):
   asserted, so the parity tests really run).
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
   `gauntlet.py`, `ci/**`, `requirements.txt` and the workflow touch all three;
-  SalmonPure also reruns when `minimax.py`, `eval.py`, `SalmonNNUE.py`,
+  SalmonNNUEPure also reruns when `minimax.py`, `eval.py`, `SalmonNNUE.py`,
   `nnue/network.py` or `nets/**` change, since it borrows from them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
   benchmark of both trees (`ci/bench.py`). The harness always comes from the
@@ -261,7 +261,7 @@ Deferred follow-ups, roughly by impact per effort:
 - **Underpromotion policy cells** (promotions currently share one from-to
   cell) and Dirichlet noise if self-play training is ever added.
 
-### SalmonPure
+### SalmonNNUEPure
 - **Rust port of the alpha-beta search** reusing `rust/src/net.rs` int8
   inference + accumulator, the order-of-magnitude speedup; makes h2h
   against the Rust SalmonNNUE fair.
