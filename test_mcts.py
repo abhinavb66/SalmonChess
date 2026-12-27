@@ -9,6 +9,7 @@ import cozy_chess as cc
 
 import common
 from nnue import mcts, network
+from test_minimax import check_repetition_rule, material_net
 
 NET = network.make_random_net(0)
 
@@ -84,6 +85,12 @@ def test_time_budget():
     assert elapsed < 1.5, f"search ran {elapsed:.2f}s, far over its 0.3s budget"
     legal = {common.to_uci(board, m) for m in board.generate_moves()}
     assert move in legal
+
+
+def test_bestmove_repetition_rule():
+    net = material_net()
+    check_repetition_rule(lambda board, history: mcts.bestMove(
+        board, time=math.inf, net=net, history=history, max_sims=1500))
 
 
 def test_repetition_scores_draw():

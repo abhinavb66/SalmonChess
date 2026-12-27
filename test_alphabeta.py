@@ -12,6 +12,7 @@ import minimax
 from common import from_uci, to_uci
 from nnue import alphabeta, network
 from nnue.network import Accumulator
+from test_minimax import check_repetition_rule, material_net
 
 NET = network.make_random_net(0)
 INF = minimax.INF
@@ -177,6 +178,12 @@ def test_requires_net():
     raise AssertionError("expected ValueError")
 
 
+def test_bestmove_repetition_rule():
+    net = material_net()
+    check_repetition_rule(lambda board, history: alphabeta.bestMove(
+        board, depth=2, time=math.inf, history=history, net=net))
+
+
 def test_bestmove_uses_history():
     net = copy.copy(NET)
     net.eval_cp = lambda acc, stm: 5000  #side to move always "winning", so a repetition draw (0) is the best root move
@@ -184,7 +191,7 @@ def test_bestmove_uses_history():
     c = copy.copy(b)
     c.play(from_uci(b, "g1f3"))
     plain = alphabeta.bestMove(b, depth=1, time=math.inf, net=net)
-    seeded = alphabeta.bestMove(b, depth=1, time=math.inf, history=[c.hash()], net=net)
+    seeded = alphabeta.bestMove(b, depth=1, time=math.inf, history=[c.hash()] * 2, net=net)
     assert plain != "g1f3", plain
     assert seeded == "g1f3", seeded
 

@@ -5,7 +5,8 @@
 #net. Child boards and accumulators are materialized lazily on first visit
 #(cozy boards advance by copy + play; accumulators thread incrementally from
 #the parent). Draw-by-repetition uses the same 2-fold-on-the-search-path
-#convention as minimax, seeded from the game history.
+#convention as minimax, seeded with the positions the game has already seen
+#twice (common.repeated_positions).
 
 import copy
 import math
@@ -161,7 +162,7 @@ def bestMove(board, depth=0, time=default_movetime, history=None, net=None,
     root = _Node(None, 1.0)
     root.board = board
     root.acc = Accumulator.from_board(net, board)   #root always full-recomputes
-    seen = set(history) if history else set()
+    seen = common.repeated_positions(history)
     seen.add(board.hash())
 
     while nodes < max_sims:

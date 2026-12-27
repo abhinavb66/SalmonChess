@@ -3,6 +3,7 @@
 #UCI stdin/stdout loop scaffold. Engine-specific playing logic stays out of
 #this module.
 
+import collections
 import math
 import sys
 
@@ -64,6 +65,16 @@ def terminal_result(board):
     if insufficient_material(board):
         return "draw"
     return None
+
+
+#Game-history hashes a search may score as a draw on sight: those seen at least
+#twice, so that reaching one again is a real threefold. A position seen once is
+#searched as usual, or the engine would return to it without looking at the
+#reply. history excludes the current position; the searches count that as part
+#of their own path.
+def repeated_positions(history):
+    counts = collections.Counter(history or ())
+    return {h for h, n in counts.items() if n >= 2}
 
 
 #Parse the integer-valued go parameters into (max_depth, movetime_seconds).
