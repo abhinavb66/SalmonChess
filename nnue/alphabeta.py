@@ -13,7 +13,7 @@ import copy
 import math
 import time as _time
 
-from common import to_uci
+from common import to_uci, repeated_positions
 import minimax
 from nnue.network import Accumulator
 from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
@@ -224,7 +224,7 @@ def bestMove(board, depth=64, time=minimax.default_movetime, history=None, net=N
     if not legal:
         return "0000"
 
-    base_seen = set(history) if history else set()
+    base_seen = repeated_positions(history)
     deadline = None if time == math.inf else _time.monotonic() + max(0.0, time)
     acc = Accumulator.from_board(net, board)
     best_move = legal[0]

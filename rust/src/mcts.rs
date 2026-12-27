@@ -251,8 +251,15 @@ fn run(
         tree.arena[0].state = Some(Box::new(NodeState { board: board.clone(), acc }));
     }
 
+    //History positions count as draws only once seen twice (a real threefold),
+    //as in common.repeated_positions.
+    let mut once: SeenSet = SeenSet::default();
     let mut seen: SeenSet = SeenSet::default();
-    seen.extend(history.iter().copied());
+    for &h in history {
+        if !once.insert(h) {
+            seen.insert(h);
+        }
+    }
     seen.insert(board.hash());
 
     let mut sims: u64 = 0;

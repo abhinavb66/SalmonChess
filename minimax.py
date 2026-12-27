@@ -14,7 +14,7 @@ import time as _time
 import cozy_chess as cc
 
 import eval
-from common import to_uci, from_uci, insufficient_material, terminal_result
+from common import to_uci, from_uci, insufficient_material, terminal_result, repeated_positions
 
 default_movetime = 1            #seconds per move when the GUI gives no limit
 
@@ -293,7 +293,7 @@ def bestMove(board, depth=64, time=default_movetime, history=None):
     if not legal:
         return "0000"
 
-    base_seen = set(history) if history else set()
+    base_seen = repeated_positions(history)
     deadline = None if time == math.inf else _time.monotonic() + max(0.0, time)
     best_move = legal[0]
     pv_move = None
