@@ -37,6 +37,33 @@ def _make_engine(quant=False, tree_reuse=False, net=_NET):
         tree_reuse)
 
 
+#The int8 input conversion is unchecked and only sound for non-NaN input, so a
+#net that could produce NaN must be refused at load: non-finite weights, or
+#finite feature weights big enough to overflow the accumulator (inf - inf).
+def test_bad_weights_rejected():
+    if not AVAILABLE:
+        return _skip()
+    names = ("ft_w", "ft_b", "l1_w", "l1_b", "v_w", "v_b", "p_w", "p_b")
+    bad = [(n, v) for n in names for v in (np.nan, np.inf, -np.inf)]
+    bad += [("ft_w", 3e38), ("ft_w", -3e38), ("ft_b", 3e38)]
+    for name, value in bad:
+        net = network.make_random_net(0)
+        if name == "v_b":
+            net.v_b = value
+        else:
+            getattr(net, name).flat[-1] = value
+        try:
+            _make_engine(quant=True, net=net)
+        except ValueError:
+            continue
+        raise AssertionError(f"{name}={value} was accepted")
+    #Anything a float16 net file can hold stays loadable.
+    net = network.make_random_net(0)
+    net.ft_w[:] = np.finfo(np.float16).max
+    net.ft_b[:] = -np.finfo(np.float16).max
+    _make_engine(quant=True, net=net).search(cc.Board().fen(), [], 5.0, 50)
+
+
 #Rust board.hash() must equal cozy_chess_py's over random games — this is what
 #lets game-history repetition hashes pass straight through to the Rust search.
 def test_hash_parity():

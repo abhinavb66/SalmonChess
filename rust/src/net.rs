@@ -23,6 +23,10 @@ const BLEND_POLICY_WEIGHT: f64 = 0.75;
 //127 (not 255) means a maddubs i16 pair sum tops out at 2*127*127 = 32258 <
 //i16::MAX, so the AVX2 path cannot saturate and equals the scalar path exactly.
 const XQ: f32 = 127.0;
+//Largest accepted feature-transformer weight or bias, above anything a float16
+//net file can hold. It keeps the f32 accumulator finite: overflow would give
+//inf - inf = NaN, which quantize_x must never see.
+const FT_LIMIT: f32 = 1e6;
 
 //Per-row int8 quantization of the L1/policy weight rows. `scale[r]` converts
 //an integer dot product back to the f32 dot: dot_f32 ~= qdot * scale[r].
@@ -127,7 +131,11 @@ fn qdot(x: &[u8; CONCAT], w: &[i8; CONCAT]) -> i32 {
 fn quantize_x(x: &[f32; CONCAT]) -> [u8; CONCAT] {
     let mut xq = [0u8; CONCAT];
     for i in 0..CONCAT {
-        xq[i] = (x[i] * XQ + 0.5) as u8; //x is already clamped to [0,1]
+        //A saturating `as` cast here costs ~15% of search speed. SAFETY: the
+        //only caller input is clamped to [0,1], so the value is in [0.5,127.5];
+        //clamp passes NaN through, but Net::from_bytes rejects every net that
+        //could produce one.
+        xq[i] = unsafe { (x[i] * XQ + 0.5).to_int_unchecked::<i32>() } as u8;
     }
     xq
 }
@@ -136,10 +144,14 @@ fn decode(bytes: &[u8], n: usize, name: &str) -> Result<Vec<f32>, String> {
     if bytes.len() != n * 4 {
         return Err(format!("{}: expected {} f32 ({} bytes), got {}", name, n, n * 4, bytes.len()));
     }
-    Ok(bytes
+    let values: Vec<f32> = bytes
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect())
+        .collect();
+    if !values.iter().all(|v| v.is_finite()) {
+        return Err(format!("{}: non-finite weight", name));
+    }
+    Ok(values)
 }
 
 impl Net {
@@ -156,6 +168,12 @@ impl Net {
         let v_w = decode(v_w, L1, "value.weight")?;
         let p_w_flat = decode(p_w, CONCAT * POLICY, "policy.weight")?;
         let p_b = decode(p_b, POLICY, "policy.bias")?;
+        if !v_b.is_finite() {
+            return Err("value.bias: non-finite weight".to_string());
+        }
+        if ft_w.iter().chain(&ft_b).any(|v| v.abs() > FT_LIMIT) {
+            return Err(format!("ft: weight magnitude above {}", FT_LIMIT));
+        }
 
         let mut l1_w_t = vec![[0f32; CONCAT]; L1]; // [32][512]
         for i in 0..CONCAT {
