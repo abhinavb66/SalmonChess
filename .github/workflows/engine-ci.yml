@@ -52,10 +52,18 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          #its own cache key: the other jobs' cache, without torch, would never gain it
+          cache-dependency-path: |
+            requirements.txt
+            requirements-train.txt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
         with:
           workspaces: rust
       - run: pip install -r requirements.txt maturin
+      - name: Install CPU torch
+        run: |
+          pip install -r requirements-train.txt --index-url https://download.pytorch.org/whl/cpu
+          python -c "import torch"  #the NumPy-vs-torch check must run, not skip
       - name: Build Rust engine
         run: |
           cd rust && maturin build --release
@@ -167,10 +175,13 @@ jobs:
           done
           #alternate PR/base one rep at a time so runner drift hits both sides
           for rep in 1 2 3; do
-            venv-pr/bin/python ci/bench.py --root . --engines "$engines" --reps 1 --out "bench-pr-$rep.json"
-            #bench.py imports engine internals, so a PR changing that API may break it on main: non-fatal
-            venv-base/bin/python ci/bench.py --root base --engines "$engines" --reps 1 --out "bench-base-$rep.json" \
-              || { echo "::warning::bench.py failed on the base tree"; echo '{}' > "bench-base-$rep.json"; }
+            #a process per engine, so one failing on main can't blank the others
+            for e in ${engines//,/ }; do
+              venv-pr/bin/python ci/bench.py --root . --engines "$e" --reps 1 --out "bench-pr-$rep-$e.json"
+              #bench.py imports engine internals, so a PR changing that API may break it on main: non-fatal
+              venv-base/bin/python ci/bench.py --root base --engines "$e" --reps 1 --out "bench-base-$rep-$e.json" \
+                || { echo "::warning::bench.py failed for $e on the base tree"; echo '{}' > "bench-base-$rep-$e.json"; }
+            done
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -239,6 +250,15 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           #post before failing so the comment always reflects this run; forks get a read-only token
           if [ "$SAME_REPO" = true ]; then
-            gh pr comment "$PR" --body-file report.md --edit-last --create-if-none
+            #edit our own comment: by marker, since --edit-last could hit another workflow's,
+            #and by author, so a person quoting the marker isn't edited
+            id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- engine-ci-report -->"))) | .id' \
+              | tail -n1)
+            if [ -n "$id" ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@report.md
+            else
+              gh pr comment "$PR" --body-file report.md
+            fi
           fi
           exit $status
