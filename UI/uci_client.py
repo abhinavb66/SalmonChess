@@ -5,8 +5,21 @@ import subprocess
 import sys
 import threading
 
+import chess
+
 
 ENGINE_PATH = os.path.join(os.path.dirname(__file__), "..", "Salmon.py")
+
+
+#The start plus the moves, not the current FEN, so the engine knows which
+#positions have occurred. move_stack, unlike the text a client posted, always
+#spells castling e1g1, the only form the engines parse.
+def position_command(board):
+    start = board.root().fen()
+    cmd = "position startpos" if start == chess.STARTING_FEN else f"position fen {start}"
+    if board.move_stack:
+        cmd += " moves " + " ".join(m.uci() for m in board.move_stack)
+    return cmd
 
 
 class UCIClient:
@@ -61,7 +74,7 @@ class UCIClient:
         self._send(f"setoption name {name} value {value}")
 
     def bestmove(self, board, movetime_ms=1000):
-        self._send(f"position fen {board.fen()}")
+        self._send(position_command(board))
         self._send(f"go movetime {movetime_ms}")
         line = self._read_until_prefix("bestmove ", timeout=self.read_timeout + movetime_ms / 1000)
         parts = line.split()
