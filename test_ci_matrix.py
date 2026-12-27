@@ -1,4 +1,17 @@
+import json
+import os
+import subprocess
+import sys
+
 from ci import matrix
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "matrix.py")
+
+#The output lines the `changes` job appends to GITHUB_OUTPUT
+def _cli(diff):
+    r = subprocess.run([sys.executable, SCRIPT], input=diff, capture_output=True,
+                       text=True, check=True, timeout=30)
+    return dict(l.split("=", 1) for l in r.stdout.splitlines())
 
 def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["Salmon.py"]) == ["salmon"]
@@ -28,6 +41,18 @@ def test_matrix_shape():
     assert {"engine": "pure", "ref": "pr", "anchor": 2000, "script": "SalmonPure.py"} \
         in matrix.gauntlet_matrix(["pure"])
     assert matrix.gauntlet_matrix([]) == []
+
+def test_cli_prints_outputs_for_a_diff():
+    out = _cli("SalmonPure.py\n\n  README.md  \n")
+    assert sorted(out) == ["engines", "games", "matrix"]
+    assert out["engines"] == '["pure"]'
+    assert json.loads(out["matrix"]) == matrix.gauntlet_matrix(["pure"])
+    assert out["games"] == str(matrix.GAMES_PER_JOB)
+
+def test_cli_empty_diff():
+    #the workflow compares these strings with '[]'
+    out = _cli("")
+    assert out["engines"] == "[]" and out["matrix"] == "[]"
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
