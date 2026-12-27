@@ -147,6 +147,88 @@ def test_h2h_writes_a_pgn_per_game():
     assert first["Event"] == "SalmonChess h2h" and "WhiteElo" not in first
     assert first["WhiteTimeControl"] == first["BlackTimeControl"] == "2s/move"
 
+#run() with threads for processes: the same on every platform, and patchable
+class _Threads:
+    Queue = queue.Queue
+    Lock = threading.Lock
+
+    def __init__(self, on_start):
+        outer = on_start
+
+        class Process(threading.Thread):
+            exitcode = 0
+
+            def __init__(self, target, args):
+                super().__init__()
+                self.job = (target, args)
+
+            def run(self):
+                target, args = self.job
+                try:
+                    target(*args)
+                except _Killed:
+                    self.exitcode = 1
+
+            def start(self):
+                super().start()
+                outer()
+
+        self.Process = Process
+
+class _Killed(Exception):
+    pass
+
+def _fake_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
+    return 0.5, 0, "adjudicated", chess.Board()
+
+#Run with three workers in which the first game never finishes, though the
+#games after it do; then resume. Returns the records after each run.
+def _interrupted_then_resumed(results, games):
+    first_started, others_done = threading.Event(), threading.Event()
+    calls = []
+
+    def stuck_first(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            first_started.set()
+            assert others_done.wait(10)
+            raise _Killed
+        if len(calls) == games:
+            others_done.set()
+        return _fake_game(*args)
+
+    def records():
+        with open(results) as f:
+            return [json.loads(l) for l in f]
+
+    settings = dict(RESULTS=results, ANCHORS=[2000], GAMES_PER_ANCHOR=games, WORKERS=3)
+    with _patched("", play_game=stuck_first, mp=_Threads(lambda: first_started.wait(10)), **settings):
+        try:
+            gauntlet.run()
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("an unfinished game must fail the run")
+    interrupted = records()
+    with _patched("", play_game=_fake_game, mp=_Threads(lambda: None), **settings):
+        gauntlet.run()
+    return interrupted, records()
+
+def test_resume_plays_the_missing_game():
+    with tempfile.TemporaryDirectory() as d:
+        before, after = _interrupted_then_resumed(os.path.join(d, "r.jsonl"), 6)
+    assert sorted(r["game"] for r in before) == [1, 2, 3, 4, 5]
+    assert sorted(r["game"] for r in after) == [0, 1, 2, 3, 4, 5]
+    assert all(r["salmon_white"] == (r["game"] % 2 == 0) for r in after)
+
+#Files from before the index was recorded: each record takes a slot of its colour
+def test_resume_of_records_without_an_index():
+    w, b = {"anchor": 2000, "salmon_white": True}, {"anchor": 2000, "salmon_white": False}
+    assert gauntlet.done_games([b, b, w]) == {2000: {0, 1, 3}}
+    indexed = {"anchor": 2000, "salmon_white": True, "game": 0}
+    assert gauntlet.done_games([w, indexed]) == {2000: {0, 2}}
+    assert gauntlet.pending({2000: {0, 1, 3}}, [2000], 5) == [(2000, 2), (2000, 4)]
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

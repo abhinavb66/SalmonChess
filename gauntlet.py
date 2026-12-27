@@ -174,7 +174,7 @@ def _worker(task_q, lock):
                             (_name(ENGINE_SCRIPT), salmon_limit, None),
                             ("Stockfish", sf_limit, anchor), "SalmonChess gauntlet", gidx + 1)
             pgn = save_pgn(game, pgn_dir(RESULTS), f"{anchor}-g{gidx + 1:03d}")
-            line = json.dumps({"anchor": anchor, "salmon_white": salmon_white,
+            line = json.dumps({"anchor": anchor, "game": gidx, "salmon_white": salmon_white,
                                "score": score, "plies": plies, "term": term, "pgn": pgn})
             with lock:
                 with open(RESULTS, "a") as f:
@@ -187,31 +187,46 @@ def _worker(task_q, lock):
         stockfish.quit()
 
 
-def _completed_counts():
-    counts = {}
-    if os.path.exists(RESULTS):
-        with open(RESULTS) as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    a = json.loads(line)["anchor"]
-                    counts[a] = counts.get(a, 0) + 1
-    return counts
+def _records():
+    if not os.path.exists(RESULTS):
+        return []
+    with open(RESULTS) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+#{anchor: indices of its finished games}. Workers finish out of order, so a count
+#doesn't say which games are done. Records from before "game" was saved each take
+#the lowest free index of their colour (even is white), which keeps the balance.
+def done_games(records):
+    done = {}
+    for r in records:
+        if "game" in r:
+            done.setdefault(r["anchor"], set()).add(r["game"])
+    for r in records:
+        if "game" not in r:
+            taken = done.setdefault(r["anchor"], set())
+            i = 0 if r.get("salmon_white", True) else 1
+            while i in taken:
+                i += 2
+            taken.add(i)
+    return done
+
+
+#The (anchor, game index) pairs still to play.
+def pending(done, anchors, games):
+    return [(a, g) for a in anchors for g in range(games) if g not in done.get(a, ())]
 
 
 def run():
     control = f"time {SALMON_TIME}s/move" if SALMON_TIME is not None else f"depth {SALMON_DEPTH}"
-    done = _completed_counts()
-    tasks = []
-    for anchor in ANCHORS:
-        for gidx in range(done.get(anchor, 0), GAMES_PER_ANCHOR):
-            tasks.append((anchor, gidx))
+    done = done_games(_records())
+    tasks = pending(done, ANCHORS, GAMES_PER_ANCHOR)
 
     n_workers = max(1, min(WORKERS, len(tasks)))
     print(f"Salmon ({control}) vs Stockfish @ UCI_Elo {ANCHORS}, "
           f"{GAMES_PER_ANCHOR} games/anchor (SF {SF_TIME}s/move, cap {MAX_PLIES} plies)")
     print(f"{len(tasks)} games to play across {n_workers} workers "
-          f"({sum(done.values())} already done)")
+          f"({sum(map(len, done.values()))} already done)")
     if not tasks:
         report()
         return
@@ -228,7 +243,10 @@ def run():
     report()
     #A crashed worker or missing games must fail the run (CI relies on this).
     bad = [p.exitcode for p in procs if p.exitcode != 0]
-    short = shortfall(_completed_counts(), ANCHORS, GAMES_PER_ANCHOR)
+    done = done_games(_records())
+    planned = set(range(GAMES_PER_ANCHOR))
+    short = shortfall({a: len(g & planned) for a, g in done.items()},
+                      ANCHORS, GAMES_PER_ANCHOR)
     if bad or short > 0:
         print(f"gauntlet failed: worker exit codes {bad}, {short} games short of plan",
               file=sys.stderr)
