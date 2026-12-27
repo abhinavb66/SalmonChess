@@ -281,14 +281,14 @@ Deferred follow-ups, roughly by impact per effort:
 - `insufficient_material` (common.py) is simplified: it does not catch
   same-colored-bishop (KBvKB) draws or KNN nuances python-chess handles.
 - Repetition is a 2-fold-in-search heuristic (seeded from game history) in
-  both engines rather than strict threefold.
+  all three engines rather than strict threefold.
 
 ### Web UI
 - **Stream the bots' search over UCI `info` lines** so the UI's Lab tab can
-  show live engine thinking. Today both engines print only `bestmove`
+  show live engine thinking. Today all three engines print only `bestmove`
   (`common.run_uci_loop`), and the UI's eval is the separate classical
   `eval_board`, not the bot's own opinion. Emit `info depth/score/nodes/nps/pv`
-  from `minimax.py`, and for SalmonNNUE per-candidate visit shares (Python
+  from `minimax.py` and `nnue/alphabeta.py`, and for SalmonNNUE per-candidate visit shares (Python
   `nnue/mcts.py` and the Rust engine, kept parity-tested); then read them in
   `UI/uci_client.py` and show them in the Lab ("bot is considering Nxe5 62%",
   sims/s, best line).
@@ -307,7 +307,3 @@ Deferred follow-ups, roughly by impact per effort:
   (`github.event.pull_request.head.repo.full_name == github.repository`); keep
   the machine awake during runs; keep one game per core for SalmonNNUE; run
   the bench after the gauntlet, never at the same time.
-
-### Housekeeping
-- `bench_speed.py`'s old PyPy angle is stale — cozy-chess is a Rust extension,
-  so the CPython-vs-PyPy comparison may not apply.
