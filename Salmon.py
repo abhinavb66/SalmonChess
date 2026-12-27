@@ -9,13 +9,15 @@ import os
 import book
 import common
 import minimax
+import tablebase
 
 VERSION = "0.1"
 
 
-#The book is opt-in, so matches measure the search by default.
+#Book and tablebases are opt-in, so matches measure the search by default.
 def bestMove(board, depth, time, history):
-    move = book.probe(board, os.environ.get("SALMON_BOOK"))
+    move = (book.probe(board, os.environ.get("SALMON_BOOK"))
+            or tablebase.probe(board, os.environ.get("SALMON_SYZYGY")))
     return move or minimax.bestMove(board, depth=depth, time=time, history=history)
 
 
