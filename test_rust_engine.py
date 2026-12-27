@@ -11,6 +11,7 @@ import cozy_chess as cc
 
 import common
 from nnue import mcts, network
+from test_minimax import sparse_material_positions
 
 try:
     import salmon_nnue_rs
@@ -244,6 +245,19 @@ def test_mcts_legal_and_null():
         assert mv in legal, f"{fen}: {mv} not legal"
     mated = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"
     assert eng.search(mated, [], 1.0, None)[0] == "0000"
+
+
+#uci.rs carries its own copy of the terminal rules. A terminal root is never
+#expanded, so empty root stats mean the Rust search saw a finished game.
+def test_terminal_parity():
+    if not AVAILABLE:
+        return _skip()
+    eng = _make_engine()
+    for board in sparse_material_positions():
+        fen = board.fen()
+        py = common.terminal_result(cc.Board.from_fen(fen)) is not None
+        rs = not eng.root_stats(fen, [], 1)
+        assert py == rs, f"terminal mismatch at {fen}: py={py} rs={rs}"
 
 
 def test_mcts_time_budget():
