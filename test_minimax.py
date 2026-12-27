@@ -70,6 +70,27 @@ def test_alpha_beta_equals_minimax():
             assert ab == ref, f"depth {depth} {board.fen()}: alpha-beta {ab} != minimax {ref}"
 
 
+#Guard: null-window searches and their re-searches must keep the exact value,
+#with and without the table, over positions with many moves that improve alpha.
+def test_principal_variation_search_is_exact():
+    cases = [   #sparse enough that the un-pruned reference stays fast
+        ("8/5pk1/6p1/8/3P4/1r3P2/5KPP/3R4 b - - 0 1", 3),
+        ("4k3/pp3ppp/2n5/8/8/5N2/PPP3PP/4K3 w - - 0 1", 3),
+        ("4k3/8/2n1b3/3p4/4P3/2N2B2/8/4K3 w - - 0 1", 3),
+        ("r3k3/pp6/8/3n4/4P3/2N5/PP6/4K2R w K - 0 1", 3),
+        ("4r1k1/5ppp/8/8/8/8/5PPP/3RR1K1 w - - 0 1", 3),
+    ]
+    for fen, max_depth in cases:
+        board = cc.Board.from_fen(fen)
+        for depth in range(2, max_depth + 1):
+            ref = _plain_negamax(board, depth)
+            for use_tt in (False, True):
+                minimax._tt = {}
+                ab = minimax.negamax(board, depth, -minimax.INF, minimax.INF, 0,
+                                     delta=False, use_tt=use_tt)
+                assert ab == ref, f"depth {depth} tt={use_tt} {fen}: {ab} != {ref}"
+
+
 #Guard 2: quiescence's own alpha-beta pruning must not change its value.
 def test_quiescence_equals_unpruned():
     positions = [

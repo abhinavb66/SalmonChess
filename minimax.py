@@ -186,6 +186,17 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True, ev=None):
     return best
 
 
+#Principal variation search: once one move has been searched, the others only
+#need to prove they cannot beat alpha, which a null window does cheaply. One that
+#does beat it is searched again with the full window for its exact score.
+def _pvs(child, depth, alpha, beta, first, ply, deadline, delta, use_tt, seen, ev):
+    if not first:
+        score = -negamax(child, depth, -alpha - 1, -alpha, ply, deadline, delta, use_tt, seen, ev)
+        if not alpha < score < beta:
+            return score
+    return -negamax(child, depth, -beta, -alpha, ply, deadline, delta, use_tt, seen, ev)
+
+
 #Fail-soft alpha-beta negamax with a transposition table. With a full window at
 #the root and delta=False, the returned value equals the true minimax value.
 #use_tt=False disables the table; seen holds position hashes on the path from the
@@ -232,8 +243,8 @@ def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=
         for move in _ordered_moves(board, tt_move, ply):
             child = copy.copy(board)
             child.play(move)
-            score = -negamax(child, depth - 1, -beta, -alpha, ply + 1, deadline,
-                             delta, use_tt, seen, eval.update(ev, board, move))
+            score = _pvs(child, depth - 1, alpha, beta, best_move is None, ply + 1,
+                         deadline, delta, use_tt, seen, eval.update(ev, board, move))
             if score > best:
                 best = score
                 best_move = move
@@ -268,6 +279,7 @@ def search_root(board, depth, deadline=None, pv_move=None, seen=None):
     moves = _ordered_moves(board, pv_move, 0)
     best_move = moves[0]
     best_score = -INF
+    first = True
     h = board.hash()
     ev = eval.state(board)
     seen.add(h)
@@ -275,8 +287,9 @@ def search_root(board, depth, deadline=None, pv_move=None, seen=None):
         for move in moves:
             child = copy.copy(board)
             child.play(move)
-            score = -negamax(child, depth - 1, -beta, -alpha, 1, deadline,
-                             True, True, seen, eval.update(ev, board, move))
+            score = _pvs(child, depth - 1, alpha, beta, first, 1, deadline,
+                         True, True, seen, eval.update(ev, board, move))
+            first = False
             if score > best_score:
                 best_score = score
                 best_move = move
