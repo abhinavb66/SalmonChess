@@ -2,8 +2,11 @@
 #Runnable with pytest, or directly: `python test_minimax.py`
 
 import copy
+import itertools
 import math
+import random
 
+import chess
 import cozy_chess as cc
 
 import common
@@ -146,6 +149,43 @@ def test_terminal_result_edge_cases():
     ]
     for fen, expected in cases:
         assert common.terminal_result(cc.Board.from_fen(fen)) == expected, fen
+
+
+#Every mix of up to three minor pieces (either colour, bishops on either square
+#colour), plus four-bishop sets and a few with a pawn/rook/queen, placed at
+#random in legal positions. Shared with the Rust parity test.
+def sparse_material_positions(per_mix=6, seed=0):
+    rng = random.Random(seed)
+    light = [s for s in chess.SQUARES if chess.BB_SQUARES[s] & chess.BB_LIGHT_SQUARES]
+    dark = [s for s in chess.SQUARES if s not in light]
+    kinds = [(c, k) for c in chess.COLORS for k in ("N", "Bl", "Bd")]
+    mixes = [m for n in range(4)
+             for m in itertools.combinations_with_replacement(kinds, n)]
+    bishops = [k for k in kinds if k[1] != "N"]
+    mixes += list(itertools.combinations_with_replacement(bishops, 4))
+    mixes += [((c, k),) + extra for c in chess.COLORS for k in "PRQ"
+              for extra in ((), ((not c, "Bl"),), ((c, "N"),))]
+    for mix in mixes:
+        found = 0
+        while found < per_mix:
+            board = chess.Board(None)
+            board.turn = rng.choice(chess.COLORS)
+            pieces = [(chess.WHITE, "K"), (chess.BLACK, "K")] + list(mix)
+            for color, kind in pieces:
+                pool = {"Bl": light, "Bd": dark,
+                        "P": range(8, 56)}.get(kind, chess.SQUARES)
+                sq = rng.choice([s for s in pool if board.piece_at(s) is None])
+                board.set_piece_at(sq, chess.Piece(
+                    chess.PIECE_SYMBOLS.index(kind[0].lower()), color))
+            if board.is_valid():
+                found += 1
+                yield board
+
+
+def test_insufficient_material_matches_python_chess():
+    for board in sparse_material_positions():
+        got = common.insufficient_material(cc.Board.from_fen(board.fen()))
+        assert got == board.is_insufficient_material(), board.fen()
 
 
 def test_quiescence_quiet_position_is_static():

@@ -37,13 +37,19 @@ def from_uci(board, uci):
     raise ValueError(f"illegal or unknown move: {uci}")
 
 
-#cozy's status() does not flag insufficient material, so detect the basic draws.
+#cozy's status() does not flag insufficient material. Same rule as python-chess's
+#is_insufficient_material, which ends games in gauntlet.py and the UI.
 def insufficient_material(board):
     if (len(board.pieces(cc.Piece.Pawn)) or len(board.pieces(cc.Piece.Rook))
             or len(board.pieces(cc.Piece.Queen))):
         return False
-    minors = len(board.pieces(cc.Piece.Knight)) + len(board.pieces(cc.Piece.Bishop))
-    return minors <= 1
+    knights = len(board.pieces(cc.Piece.Knight))
+    bishops = board.pieces(cc.Piece.Bishop)
+    if knights:             #only a lone knight against a bare king
+        return knights == 1 and not len(bishops)
+    #any number of bishops, as long as they all stand on one square colour
+    return (bishops.is_subset(cc.BitBoard.DARK_SQUARES)
+            or bishops.is_subset(cc.BitBoard.LIGHT_SQUARES))
 
 
 #Terminal state of the position from the side to move's view:

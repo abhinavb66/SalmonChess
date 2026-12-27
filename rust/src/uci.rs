@@ -1,7 +1,7 @@
 //Board/UCI translation and terminal detection, replicating common.py and
 //nnue/network.py exactly so the Python behavioral tests transfer.
 
-use cozy_chess::{Board, Color, GameStatus, Move, Piece};
+use cozy_chess::{BitBoard, Board, Color, GameStatus, Move, Piece};
 
 //Flatten cozy's callback move generation into a Vec, preserving iteration
 //order (tie-breaks in the search depend on it matching Python's).
@@ -87,7 +87,8 @@ pub enum Terminal {
     Draw,
 }
 
-//common.insufficient_material: no pawns/rooks/queens and at most one minor.
+//common.insufficient_material: no pawns/rooks/queens, and either a lone knight
+//or only bishops standing on one square colour.
 fn insufficient_material(board: &Board) -> bool {
     if board.pieces(Piece::Pawn).len() != 0
         || board.pieces(Piece::Rook).len() != 0
@@ -95,8 +96,12 @@ fn insufficient_material(board: &Board) -> bool {
     {
         return false;
     }
-    let minors = board.pieces(Piece::Knight).len() + board.pieces(Piece::Bishop).len();
-    minors <= 1
+    let knights = board.pieces(Piece::Knight).len();
+    let bishops = board.pieces(Piece::Bishop);
+    if knights != 0 {
+        return knights == 1 && bishops.is_empty();
+    }
+    bishops.is_subset(BitBoard::DARK_SQUARES) || bishops.is_subset(BitBoard::LIGHT_SQUARES)
 }
 
 //common.terminal_result: side-to-move loss (checkmate), draw (stalemate /
