@@ -75,7 +75,7 @@ def _same(pr, base):
 
 def render(engines, gauntlet_data, bench, games_per_job, sha):
     if not engines:
-        return "No engine changes — gauntlet and benchmark skipped.", True
+        return MARKER + "\nNo engine changes — gauntlet and benchmark skipped.\n", True
     ok, played, planned = True, 0, 0
     lines = [MARKER, "## Engine CI report — %s" % sha[:7], ""]
     for eng in engines:
@@ -119,7 +119,7 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
         lines.append("\n**Failed: games short of plan or PR benchmark data missing.**")
     return "\n".join(lines) + "\n", ok
 
-#{"pr": [rep, ...], "base": [...]} from bench-<ref>-<rep>.json files
+#{"pr": [rep, ...], "base": [...]} from bench-<ref>-<rep>[-<engine>].json files
 def load_bench(bench_dir):
     out = {ref: [] for ref, _ in _REFS}
     for path in sorted(glob.glob(os.path.join(bench_dir, "bench-*-*.json"))):
