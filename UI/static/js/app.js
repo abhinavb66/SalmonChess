@@ -25,6 +25,12 @@ const fail = (e, retry = false) => { app.error = {msg: e.message || String(e), r
 //engine errors only show on the Play card, so mark the Play tab button when one is pending
 const markError = () => document.querySelector('nav a[data-tab="play"]').classList.toggle("err", !!app.error);
 
+//shown in the board's place, so the side panel stays usable; browsers cache a failed import, hence the reload
+function boardFailed(el, e) {
+  el.innerHTML = `<div class="card"><p class="err" role="alert"></p></div>`;
+  el.querySelector("p").textContent = `Couldn't load the board: ${e.message || e}. Reload the page to try again.`;
+}
+
 //create/recreate the board when the piece set or theme changed, then hand over to play.js
 async function renderPlayTab() {
   if (!app.state || !app.state.has_game) return;
@@ -34,10 +40,12 @@ async function renderPlayTab() {
     while (!board || boardKey !== app.settings.pieces + "/" + app.settings.theme) {
       const key = app.settings.pieces + "/" + app.settings.theme;
       if (board) { await playIdle(); board.destroy(); board = null; }
-      board = await createBoard(document.getElementById("board-play"), app.settings);
+      const el = document.getElementById("board-play");
+      el.innerHTML = "";
+      board = await createBoard(el, app.settings);
       boardKey = key;
     }
-  } catch (e) { board = null; app.error = {msg: e.message || String(e), retry: false}; document.getElementById("pl-side").textContent = app.error.msg; return; }
+  } catch (e) { board = null; boardFailed(document.getElementById("board-play"), e); }
   finally { creating = false; }
   renderPlay(app, board, actions).catch((e) => fail(e));
 }
@@ -51,10 +59,12 @@ async function renderLabTab() {
     while (!labBoard || labKey !== app.settings.pieces + "/" + app.settings.theme) {
       const key = app.settings.pieces + "/" + app.settings.theme;
       if (labBoard) { await labIdle(); labBoard.destroy(); labBoard = null; }
-      labBoard = await createBoard(document.getElementById("board-lab"), app.settings);
+      const el = document.getElementById("board-lab");
+      el.innerHTML = "";
+      labBoard = await createBoard(el, app.settings);
       labKey = key;
     }
-  } catch (e) { labBoard = null; document.getElementById("lab-side").textContent = e.message || String(e); return; }
+  } catch (e) { labBoard = null; boardFailed(document.getElementById("board-lab"), e); }
   finally { labCreating = false; }
   renderLab(app, labBoard, {gotoPly: actions.gotoPly}).catch((e) => fail(e));
 }
@@ -77,7 +87,7 @@ async function call(fn) {
     const st = await fn();
     if (g !== gen) return; //a newer action (e.g. rematch) superseded this one
     setState(st);
-  } catch (e) { if (g === gen) fail(e); }
+  } catch (e) { if (g !== gen) return; fail(e); }
   runEngines();
 }
 
@@ -110,11 +120,17 @@ export function showTab(name) {
   if ((name === "play" || name === "lab") && !(app.state && app.state.has_game)) name = "lobby";
   if (location.hash !== "#" + name) { location.hash = name; return; }
   current = name;
+  markTab(name);
+  renderers[name]();
+}
+
+function markTab(name) {
   TABS.forEach((t) => {
     document.getElementById(t).classList.toggle("on", t === name);
-    document.querySelector(`nav a[data-tab="${t}"]`).classList.toggle("on", t === name);
+    const a = document.querySelector(`nav a[data-tab="${t}"]`);
+    a.classList.toggle("on", t === name);
+    if (t === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  renderers[name]();
 }
 
 export function setState(payload) {
@@ -151,8 +167,10 @@ export async function startGame(setup) {
   let payload;
   try { payload = await api.newGame({...setup, movetime_ms: app.settings.movetimeMs}); }
   catch (e) {
-    try { setState(await api.getState()); } catch {} //re-sync with whatever the server kept
-    runEngines(); throw e;
+    //re-sync with whatever the server kept; not awaited, or a hung server would keep the lobby disabled
+    const g = gen;
+    api.getState().then((st) => { if (g === gen) setState(st); }, () => {}).then(() => { if (g === gen) runEngines(); });
+    throw e;
   }
   bumpGen();
   saveLastSetup(setup);
@@ -189,7 +207,7 @@ async function boot() {
 
 //server down/500: show the lobby section with a message and a Retry button
 function showLoadError(e) {
-  TABS.forEach((t) => document.getElementById(t).classList.toggle("on", t === "lobby"));
+  markTab("lobby");
   const el = document.getElementById("lobby");
   el.innerHTML = `<div class="card load-error"><p>Couldn't reach the SalmonChess server. Is <code>python UI/server.py</code> running?</p><p class="note"></p><button class="btn primary">Retry</button></div>`;
   el.querySelector(".note").textContent = e.message;
