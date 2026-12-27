@@ -40,5 +40,19 @@
       "incremental accumulator"
     ],
     "icon": "binary-tree"
+  },
+  {
+    "id": "salmon_policy",
+    "label": "SalmonPolicy",
+    "type": "builtin",
+    "script": "SalmonPolicy.py",
+    "elo": 880,
+    "blurb": "SalmonNNUE's policy head alone: plays its favourite move instantly, with no search at all.",
+    "tags": [
+      "policy head",
+      "no search",
+      "NNUE"
+    ],
+    "icon": "bolt"
   }
 ]

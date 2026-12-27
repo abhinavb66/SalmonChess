@@ -20,6 +20,7 @@ ENGINES = [
     ("Salmon.py", "Salmon"),
     ("SalmonNNUE.py", "SalmonNNUE"),
     ("SalmonPure.py", "SalmonPure"),
+    ("SalmonPolicy.py", "SalmonPolicy"),
 ]
 
 
