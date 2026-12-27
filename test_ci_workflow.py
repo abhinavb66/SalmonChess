@@ -169,6 +169,28 @@ def test_fork_pr_posts_nothing():
         return
     assert _post([], same_repo="false") == (0, [])
 
+#test_nnue.py's NumPy-vs-torch check skips without torch, so CI must not
+def test_torch_step_fails_unless_torch_imports():
+    if SKIP:
+        return
+    for import_status in (0, 1):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "bin"))
+            _stub(os.path.join(d, "bin", "pip"), """
+                import sys
+                with open("pip.log", "w") as f:
+                    f.write(" ".join(sys.argv[1:]))
+            """)
+            _stub(os.path.join(d, "bin", "python"), """
+                import sys
+                sys.exit(%d if sys.argv[1:] == ["-c", "import torch"] else 2)
+            """ % import_status)
+            r = _run_step("Install CPU torch", d, {})
+            with open(os.path.join(d, "pip.log")) as f:
+                assert f.read() == ("install -r requirements-train.txt "
+                                    "--index-url https://download.pytorch.org/whl/cpu")
+        assert r.returncode == import_status, r.stderr
+
 if __name__ == "__main__":
     if SKIP:
         print("skipped: needs bash and jq")

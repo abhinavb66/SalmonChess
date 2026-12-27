@@ -52,10 +52,18 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          #its own cache key: the other jobs' cache, without torch, would never gain it
+          cache-dependency-path: |
+            requirements.txt
+            requirements-train.txt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
         with:
           workspaces: rust
       - run: pip install -r requirements.txt maturin
+      - name: Install CPU torch
+        run: |
+          pip install -r requirements-train.txt --index-url https://download.pytorch.org/whl/cpu
+          python -c "import torch"  #the NumPy-vs-torch check must run, not skip
       - name: Build Rust engine
         run: |
           cd rust && maturin build --release
