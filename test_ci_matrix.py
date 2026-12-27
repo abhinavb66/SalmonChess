@@ -18,6 +18,7 @@ def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["rust/src/lib.rs", "nnue/mcts.py"]) == ["nnue"]
     assert matrix.engines_touched(["common.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
+    assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
 
 def test_salmon_pure_own_files_touch_only_it():
     assert matrix.engines_touched(["SalmonPure.py"]) == ["pure"]

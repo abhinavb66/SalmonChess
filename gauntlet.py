@@ -14,6 +14,10 @@
 #fewer nodes under load and bias the estimate low). Set GAUNTLET_SALMON_TIME to
 #use a time control instead.
 #
+#Games start from the openings in openings.txt, each played once with either
+#colour (games 2k and 2k+1 share opening k). Past twice the list's length the
+#openings repeat.
+#
 #Config via env vars:
 #  GAUNTLET_ANCHORS="1320,1500,1700,1900"  GAUNTLET_GAMES=25
 #  GAUNTLET_WORKERS=<cpu count>            GAUNTLET_MAX_PLIES=200
@@ -44,6 +48,7 @@ RESULTS = os.environ.get("GAUNTLET_RESULTS") or os.path.join(
     HERE, "gauntlet_results.jsonl" if ENGINE_SCRIPT == "Salmon.py"
     else f"gauntlet_results_{_STEM}.jsonl")
 H2H_RESULTS = os.path.join(HERE, "h2h_results.jsonl")
+OPENINGS_FILE = os.path.join(HERE, "openings.txt")
 
 ANCHORS = [int(x) for x in os.environ.get("GAUNTLET_ANCHORS", "1320,1500,1700,1900").split(",")]
 GAMES_PER_ANCHOR = int(os.environ.get("GAUNTLET_GAMES", "25"))
@@ -76,6 +81,31 @@ def _adjudicate(board):
     return None
 
 
+#[(name, [moves])] from "name: SAN moves" lines
+def load_openings(path):
+    openings = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, sans = line.split(":")
+            board = chess.Board()
+            openings.append((name, [board.push_san(san) for san in sans.split()]))
+    return openings
+
+
+#Games 2k and 2k+1 are opening k with the colours swapped
+def opening_for(openings, gidx):
+    return openings[gidx // 2 % len(openings)]
+
+
+def _warn_if_openings_repeat(games, openings):
+    if games > 2 * len(openings):
+        print(f"note: openings repeat after {2 * len(openings)} games "
+              f"({len(openings)} openings), so later games can duplicate earlier ones")
+
+
 def pgn_dir(results):
     return os.path.splitext(results)[0] + "-pgn"
 
@@ -90,18 +120,26 @@ def _limit_str(limit):
 
 #A finished game as PGN. `first` and `second` are (name, limit, elo or None) of
 #play_game's two engines.
-def game_pgn(board, score, first_white, term, first, second, event, round_):
+def game_pgn(board, score, first_white, term, first, second, event, round_,
+             opening):
     game = chess.pgn.Game.from_board(board)
+    name, moves = opening
+    if moves:
+        node = game
+        for _ in moves:
+            node = node.next()
+        node.comment = "end of opening"
     white, black = (first, second) if first_white else (second, first)
     white_score = score if first_white else 1.0 - score
     h = game.headers
     h["Event"] = event
     h["Date"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y.%m.%d")
     h["Round"] = str(round_)
+    h["Opening"] = name
     #from the score: board.result() is "*" for an adjudicated game
     h["Result"] = {1.0: "1-0", 0.5: "1/2-1/2", 0.0: "0-1"}[white_score]
-    for colour, (name, limit, elo) in (("White", white), ("Black", black)):
-        h[colour] = name
+    for colour, (player, limit, elo) in (("White", white), ("Black", black)):
+        h[colour] = player
         h[colour + "TimeControl"] = _limit_str(limit)  #PGN has no per-move TimeControl
         if elo is not None:
             h[colour + "Elo"] = str(elo)
@@ -130,8 +168,11 @@ def save_pgn(game, directory, stem):
 
 
 #Play one game; return (salmon_score in {0,0.5,1}, plies, termination_str, board).
-def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
+def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit, opening=()):
     board = chess.Board()
+    #pushed, not set from a FEN, so the engines get the moves as history
+    for move in opening:
+        board.push(move)
     while not board.is_game_over(claim_draw=True) and board.ply() < MAX_PLIES:
         engine = salmon if (board.turn == chess.WHITE) == salmon_white else stockfish
         limit = salmon_limit if engine is salmon else sf_limit
@@ -156,6 +197,7 @@ def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
 
 #Worker process: drain tasks from the queue, append each result under the lock.
 def _worker(task_q, lock):
+    openings = load_openings(OPENINGS_FILE)
     salmon = chess.engine.SimpleEngine.popen_uci(SALMON)
     stockfish = chess.engine.SimpleEngine.popen_uci(STOCKFISH)
     salmon_limit = _salmon_limit()
@@ -168,14 +210,17 @@ def _worker(task_q, lock):
                 break
             stockfish.configure({"UCI_LimitStrength": True, "UCI_Elo": anchor})
             salmon_white = (gidx % 2 == 0)
+            opening = opening_for(openings, gidx)
             score, plies, term, board = play_game(salmon, stockfish, salmon_white,
-                                                  salmon_limit, sf_limit)
+                                                  salmon_limit, sf_limit, opening[1])
             game = game_pgn(board, score, salmon_white, term,
                             (_name(ENGINE_SCRIPT), salmon_limit, None),
-                            ("Stockfish", sf_limit, anchor), "SalmonChess gauntlet", gidx + 1)
+                            ("Stockfish", sf_limit, anchor), "SalmonChess gauntlet", gidx + 1,
+                            opening)
             pgn = save_pgn(game, pgn_dir(RESULTS), f"{anchor}-g{gidx + 1:03d}")
             line = json.dumps({"anchor": anchor, "game": gidx, "salmon_white": salmon_white,
-                               "score": score, "plies": plies, "term": term, "pgn": pgn})
+                               "score": score, "plies": plies, "term": term, "pgn": pgn,
+                               "opening": opening[0]})
             with lock:
                 with open(RESULTS, "a") as f:
                     f.write(line + "\n")
@@ -227,6 +272,7 @@ def run():
           f"{GAMES_PER_ANCHOR} games/anchor (SF {SF_TIME}s/move, cap {MAX_PLIES} plies)")
     print(f"{len(tasks)} games to play across {n_workers} workers "
           f"({sum(map(len, done.values()))} already done)")
+    _warn_if_openings_repeat(GAMES_PER_ANCHOR, load_openings(OPENINGS_FILE))
     if not tasks:
         report()
         return
@@ -317,22 +363,27 @@ def h2h(games=20):
     eng_a = chess.engine.SimpleEngine.popen_uci([sys.executable, os.path.join(HERE, script_a)])
     eng_b = chess.engine.SimpleEngine.popen_uci([sys.executable, os.path.join(HERE, script_b)])
     limit = _salmon_limit()
+    openings = load_openings(OPENINGS_FILE)
+    _warn_if_openings_repeat(games, openings)
     print(f"h2h: {script_a} vs {script_b}, {games} games "
           f"({'time ' + SALMON_TIME + 's' if SALMON_TIME else 'depth ' + str(SALMON_DEPTH)}/move)")
     a_score = 0.0
     try:
         for g in range(games):
             a_white = (g % 2 == 0)
+            opening = opening_for(openings, g)
             #play_game scores its first engine; pass A as "salmon".
-            score, plies, term, board = play_game(eng_a, eng_b, a_white, limit, limit)
+            score, plies, term, board = play_game(eng_a, eng_b, a_white, limit, limit,
+                                                  opening[1])
             a_score += score
             game = game_pgn(board, score, a_white, term, (_name(script_a), limit, None),
-                            (_name(script_b), limit, None), "SalmonChess h2h", g + 1)
+                            (_name(script_b), limit, None), "SalmonChess h2h", g + 1,
+                            opening)
             pgn = save_pgn(game, pgn_dir(H2H_RESULTS), f"g{g + 1:03d}")
             with open(H2H_RESULTS, "a") as f:
                 f.write(json.dumps({"a": script_a, "b": script_b, "a_white": a_white,
                                     "a_score": score, "plies": plies, "term": term,
-                                    "pgn": pgn}) + "\n")
+                                    "pgn": pgn, "opening": opening[0]}) + "\n")
             print(f"  game {g + 1}/{games}  {script_a}={'W' if a_white else 'B'}  "
                   f"score={score}  {plies}p {term}", flush=True)
     finally:

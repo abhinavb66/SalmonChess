@@ -4,6 +4,7 @@ import json
 import math
 import os
 import queue
+import sys
 import tempfile
 import threading
 
@@ -52,6 +53,7 @@ _QUEEN_BLUNDER = "e4 e5 Qh5 Nc6 Qxf7+ Kxf7"  #White a queen for a pawn down
 #Point gauntlet's module settings at test values, and engines at the script
 @contextlib.contextmanager
 def _patched(sans, **settings):
+    settings.setdefault("load_openings", lambda path: [("Start", [])])
     old = {k: getattr(gauntlet, k) for k in settings}
     popen = chess.engine.SimpleEngine.popen_uci
     chess.engine.SimpleEngine.popen_uci = lambda cmd: _Scripted(sans)
@@ -178,8 +180,11 @@ class _Threads:
 class _Killed(Exception):
     pass
 
-def _fake_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
-    return 0.5, 0, "adjudicated", chess.Board()
+def _fake_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit, opening):
+    board = chess.Board()
+    for move in opening:
+        board.push(move)
+    return 0.5, board.ply(), "adjudicated", board
 
 #Run with three workers in which the first game never finishes, though the
 #games after it do; then resume. Returns the records after each run.
@@ -201,7 +206,8 @@ def _interrupted_then_resumed(results, games):
         with open(results) as f:
             return [json.loads(l) for l in f]
 
-    settings = dict(RESULTS=results, ANCHORS=[2000], GAMES_PER_ANCHOR=games, WORKERS=3)
+    settings = dict(RESULTS=results, ANCHORS=[2000], GAMES_PER_ANCHOR=games, WORKERS=3,
+                    load_openings=lambda path: _TWO_OPENINGS)
     with _patched("", play_game=stuck_first, mp=_Threads(lambda: first_started.wait(10)), **settings):
         try:
             gauntlet.run()
@@ -220,6 +226,7 @@ def test_resume_plays_the_missing_game():
     assert sorted(r["game"] for r in before) == [1, 2, 3, 4, 5]
     assert sorted(r["game"] for r in after) == [0, 1, 2, 3, 4, 5]
     assert all(r["salmon_white"] == (r["game"] % 2 == 0) for r in after)
+    assert all(r["opening"] == _TWO_OPENINGS[r["game"] // 2 % 2][0] for r in after)
 
 #Files from before the index was recorded: each record takes a slot of its colour
 def test_resume_of_records_without_an_index():
@@ -228,6 +235,100 @@ def test_resume_of_records_without_an_index():
     indexed = {"anchor": 2000, "salmon_white": True, "game": 0}
     assert gauntlet.done_games([w, indexed]) == {2000: {0, 2}}
     assert gauntlet.pending({2000: {0, 1, 3}}, [2000], 5) == [(2000, 2), (2000, 4)]
+
+def _moves(sans):
+    board = chess.Board()
+    return [board.push_san(s) for s in sans.split()]
+
+_TWO_OPENINGS = [("King's pawn", _moves("e4 e5")), ("Queen's pawn", _moves("d4 d5"))]
+
+def test_committed_openings_are_varied_and_distinct():
+    openings = gauntlet.load_openings(gauntlet.OPENINGS_FILE)  #raises on an illegal move
+    assert len(openings) >= 20  #a CI job: 40 games, each opening with both colours
+    ends = []
+    for name, moves in openings:
+        board = chess.Board()
+        for m in moves:
+            board.push(m)
+        assert len(moves) == 8 and not board.is_game_over(), name
+        ends.append(board.epd())  #position without move counters, so transpositions match
+    assert len(set(ends)) == len(ends)
+    assert len({name for name, _ in openings}) == len(openings)
+
+def test_each_opening_is_played_with_both_colours_then_repeats():
+    with tempfile.TemporaryDirectory() as d:
+        results = os.path.join(d, "r.jsonl")
+        #each engine's script continues from whichever opening it was given
+        class Knights(_Scripted):
+            def play(self, board, limit):
+                assert len(board.move_stack) == board.ply()  #the history goes to the engine
+                return chess.engine.PlayResult(
+                    board.parse_san(["Nf3", "Nc6"][board.ply() - 2]), None)
+        with _patched("", RESULTS=results, MAX_PLIES=4, load_openings=lambda path: _TWO_OPENINGS):
+            chess.engine.SimpleEngine.popen_uci = lambda cmd: Knights("")
+            _work([(2000, g) for g in range(6)])
+        records, games = _outputs(results)
+    names = ["King's pawn", "Queen's pawn"]
+    assert [r["opening"] for r in records] == [names[i] for i in (0, 0, 1, 1, 0, 0)]
+    assert [r["salmon_white"] for r in records] == [True, False] * 3
+    for r in records:
+        game = games[r["pgn"]]
+        assert game.headers["Opening"] == r["opening"]
+        opening = dict(_TWO_OPENINGS)[r["opening"]]
+        assert list(game.mainline_moves())[:2] == opening
+        nodes = list(game.mainline())
+        assert [n.comment for n in nodes] == ["", "end of opening", "", ""]
+
+def test_run_says_when_openings_repeat():
+    for games, note in ((4, False), (5, True)):
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            with _patched("", RESULTS=os.path.join(d, "r.jsonl"), ANCHORS=[2000],
+                          GAMES_PER_ANCHOR=games, WORKERS=1, play_game=_fake_game,
+                          mp=_Threads(lambda: None), load_openings=lambda path: _TWO_OPENINGS):
+                with contextlib.redirect_stdout(out):
+                    gauntlet.run()
+        assert ("openings repeat" in out.getvalue()) == note, games
+
+def test_h2h_pairs_openings_with_colours():
+    with tempfile.TemporaryDirectory() as d:
+        results = os.path.join(d, "h.jsonl")
+        with _patched("", H2H_RESULTS=results, play_game=_fake_game,
+                      load_openings=lambda path: _TWO_OPENINGS):
+            gauntlet.h2h(4)
+        records, _ = _outputs(results)
+    assert [(r["opening"][0], r["a_white"]) for r in records] == [
+        ("K", True), ("K", False), ("Q", True), ("Q", False)]
+
+#A UCI engine that logs what python-chess's driver sends it
+_LOGGING_ENGINE = """
+import sys
+for line in sys.stdin:
+    with open(sys.argv[1], "a") as f:
+        f.write(line)
+    cmd = line.split()[0]
+    if cmd == "uci": print("uciok", flush=True)
+    elif cmd == "isready": print("readyok", flush=True)
+    elif cmd == "go": print("bestmove h2h3", flush=True)
+    elif cmd == "quit": break
+"""
+
+def test_engines_receive_the_opening_as_history():
+    name, moves = gauntlet.load_openings(gauntlet.OPENINGS_FILE)[0]
+    with tempfile.TemporaryDirectory() as d:
+        script, log = os.path.join(d, "engine.py"), os.path.join(d, "log")
+        with open(script, "w") as f:
+            f.write(_LOGGING_ENGINE)
+        engine = chess.engine.SimpleEngine.popen_uci([sys.executable, script, log])
+        try:
+            limit = chess.engine.Limit(time=0.1)
+            with _patched("", MAX_PLIES=len(moves) + 1):
+                gauntlet.play_game(engine, engine, True, limit, limit, moves)
+        finally:
+            engine.quit()
+        with open(log) as f:
+            sent = f.read().splitlines()
+    assert "position startpos moves " + " ".join(m.uci() for m in moves) in sent
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

@@ -1,0 +1,53 @@
+#Starting positions for gauntlet.py: "name: moves" in SAN, 8 plies each. Each is
+#played once with either colour, in this order, so the first 20 (one CI job) are
+#a mix of first moves. Balance checked with Stockfish 16; see nets/README.md.
+Ruy Lopez: e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6
+Sicilian Najdorf: e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6
+Queen's Gambit Declined: d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7
+King's Indian: d4 Nf6 c4 g6 Nc3 Bg7 e4 d6
+French Classical: e4 e6 d4 d5 Nc3 Nf6 Bg5 Be7
+Slav: d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4
+Italian, Giuoco Piano: e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6
+Caro-Kann Classical: e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5
+Nimzo-Indian: d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O
+English, Four Knights: c4 e5 Nc3 Nf6 Nf3 Nc6 g3 d5
+Sicilian Sveshnikov: e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 e5
+Queen's Indian: d4 Nf6 c4 e6 Nf3 b6 g3 Bb7
+Scotch: e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6
+Grunfeld Exchange: d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5
+Petroff: e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4
+Catalan: d4 Nf6 c4 e6 g3 d5 Bg2 Be7
+French Exchange: e4 e6 d4 d5 exd5 exd5 Nf3 Nf6
+London: d4 d5 Bf4 Nf6 e3 c5 c3 Nc6
+Sicilian Closed: e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7
+Reti: Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4
+Four Knights: e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4
+Semi-Slav: d4 d5 c4 c6 Nc3 Nf6 e3 e6
+French Tarrasch: e4 e6 d4 d5 Nd2 c5 exd5 exd5
+Queen's Gambit Accepted: d4 d5 c4 dxc4 Nf3 Nf6 e3 e6
+Sicilian Taimanov: e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6
+English, Symmetrical: c4 c5 Nf3 Nf6 Nc3 Nc6 g3 g6
+Berlin Defence: e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4
+Ruy Lopez Exchange: e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6
+Slav Exchange: d4 d5 c4 c6 cxd5 cxd5 Nc3 Nf6
+Bogo-Indian: d4 Nf6 c4 e6 Nf3 Bb4+ Bd2 Qe7
+Caro-Kann Advance: e4 c6 d4 d5 e5 Bf5 Nf3 e6
+Vienna: e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4
+Torre Attack: d4 Nf6 Nf3 e6 Bg5 c5 e3 Be7
+Sicilian Alapin: e4 c5 c3 Nf6 e5 Nd5 d4 cxd4
+Ragozin: d4 d5 c4 e6 Nf3 Nf6 Nc3 Bb4
+Italian, Two Knights: e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Be7
+Sicilian Moscow: e4 c5 Nf3 d6 Bb5+ Bd7 Bxd7+ Qxd7
+Tarrasch Defence: d4 d5 c4 e6 Nc3 c5 cxd5 exd5
+King's Indian Attack: Nf3 Nf6 g3 g6 Bg2 Bg7 O-O O-O
+Sicilian Rossolimo: e4 c5 Nf3 Nc6 Bb5 g6 O-O Bg7
+Bishop's Opening: e4 e5 Bc4 Nf6 d3 c6 Nf3 d5
+Colle: d4 d5 Nf3 Nf6 e3 e6 Bd3 c5
+English, Reversed Sicilian: c4 e5 Nc3 Nc6 g3 g6 Bg2 Bg7
+Caro-Kann Exchange: e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6
+Trompowsky: d4 Nf6 Bg5 Ne4 Bf4 d5 e3 c5
+French Advance: e4 e6 d4 d5 e5 c5 c3 Nc6
+Sicilian Kan: e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6
+Queen's Gambit Exchange: d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5
+Four Knights, Scotch: e4 e5 Nf3 Nc6 Nc3 Nf6 d4 exd4
+Nimzo-Larsen: b3 e5 Bb2 Nc6 e3 d5 Bb5 Bd6
