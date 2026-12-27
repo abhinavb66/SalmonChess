@@ -32,7 +32,7 @@
     "label": "SalmonPure",
     "type": "builtin",
     "script": "SalmonPure.py",
-    "elo": 1960,
+    "elo": 2060,
     "blurb": "Alpha-beta search scored by SalmonNNUE's network, no tree search or policy: a Stockfish-shaped NNUE engine.",
     "tags": [
       "alpha-beta",

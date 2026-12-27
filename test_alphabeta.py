@@ -126,14 +126,15 @@ def test_finds_mate_in_one():
     assert _ab(board, 2, use_tt=False) == minimax.MATE - 1
 
 
-#A huge value output must be clamped so it can never read as a mate score.
+#A huge value output must be clamped so it can never read as a mate score, on either side.
 def test_scores_stay_below_mate():
-    net2 = network.make_random_net(0)
-    net2.v_b = 1e6
-    board = cc.Board()
-    alphabeta.reset()
-    score = alphabeta.negamax(board, Accumulator.from_board(net2, board), net2, 2, -INF, INF)
-    assert abs(score) < minimax.MATE_THRESHOLD, score
+    for sign in (1, -1):
+        net2 = network.make_random_net(0)
+        net2.v_b = sign * 1e6
+        board = cc.Board()
+        alphabeta.reset()
+        score = alphabeta.negamax(board, Accumulator.from_board(net2, board), net2, 2, -INF, INF)
+        assert abs(score) < minimax.MATE_THRESHOLD, f"v_b={sign * 1e6:g}: {score}"
 
 
 def test_returns_legal_move():

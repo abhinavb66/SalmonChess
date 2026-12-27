@@ -18,15 +18,17 @@ correctness oracle, for the web UI, and for the training pipeline):
 - **SalmonPure** (`SalmonPure.py`) — the "pure NNUE" shape: classical-style
   alpha-beta search (negamax, quiescence, TT, killers/history) scoring
   leaves with SalmonNNUE's value head via an incremental accumulator; no
-  policy head, no tree. Pure Python/NumPy. Measured at 1 s/move (small
-  samples, wide CIs): ~1959 Elo vs Stockfish UCI_Elo anchors (16 games);
-  h2h 1.5/6 vs Salmon (~-190 Elo) and 4/6 vs SalmonNNUE (~+120 Elo), but
-  that last run had no Rust extension, so SalmonNNUE was its Python MCTS on
-  the same v3 net: a like-for-like Python search comparison, not a match
-  against the Rust SalmonNNUE (~2336 Elo). Speed: ~33-39k nps at fixed
-  depth 5 (~0.6x classical Salmon's 57-65k), 64k vs 90k nodes in 2 s. So
-  at Python speeds alpha-beta seems to extract more from this net than
-  ~3k sims/s of MCTS, yet still loses to the hand-written eval.
+  policy head, no tree. Pure Python/NumPy. Measured at 1 s/move on the CI
+  runners (PR #42, 240 games): ~2061 ± 45 Elo vs Stockfish UCI_Elo anchors,
+  in the same run as Salmon ~2027 ± 44 and SalmonNNUE (Rust) ~2453 ± 49.
+  Earlier, on a different machine, only 6 games of h2h had it at 1.5/6 vs
+  Salmon (~-190 Elo); on CI hardware the two now rate about level. 4/6 vs
+  SalmonNNUE (~+120 Elo), but that last run had no Rust extension, so
+  SalmonNNUE was its Python MCTS on the same v3 net: a like-for-like Python
+  search comparison, not a match against the Rust SalmonNNUE. Speed: ~33-39k
+  nps at fixed depth 5 (~0.6x classical Salmon's 57-65k), 64k vs 90k nodes in
+  2 s. So at Python speeds alpha-beta seems to extract more from this net than
+  ~3k sims/s of MCTS, yet the 6-game h2h went to the hand-written eval.
 
 All three speak UCI on stdin/stdout through the shared front end in `common.py`,
 and all three are playable in the local web UI.
@@ -279,14 +281,14 @@ Deferred follow-ups, roughly by impact per effort:
 - `insufficient_material` (common.py) is simplified: it does not catch
   same-colored-bishop (KBvKB) draws or KNN nuances python-chess handles.
 - Repetition is a 2-fold-in-search heuristic (seeded from game history) in
-  both engines rather than strict threefold.
+  all three engines rather than strict threefold.
 
 ### Web UI
 - **Stream the bots' search over UCI `info` lines** so the UI's Lab tab can
-  show live engine thinking. Today both engines print only `bestmove`
+  show live engine thinking. Today all three engines print only `bestmove`
   (`common.run_uci_loop`), and the UI's eval is the separate classical
   `eval_board`, not the bot's own opinion. Emit `info depth/score/nodes/nps/pv`
-  from `minimax.py`, and for SalmonNNUE per-candidate visit shares (Python
+  from `minimax.py` and `nnue/alphabeta.py`, and for SalmonNNUE per-candidate visit shares (Python
   `nnue/mcts.py` and the Rust engine, kept parity-tested); then read them in
   `UI/uci_client.py` and show them in the Lab ("bot is considering Nxe5 62%",
   sims/s, best line).
@@ -305,7 +307,3 @@ Deferred follow-ups, roughly by impact per effort:
   (`github.event.pull_request.head.repo.full_name == github.repository`); keep
   the machine awake during runs; keep one game per core for SalmonNNUE; run
   the bench after the gauntlet, never at the same time.
-
-### Housekeeping
-- `bench_speed.py`'s old PyPy angle is stale — cozy-chess is a Rust extension,
-  so the CPython-vs-PyPy comparison may not apply.
