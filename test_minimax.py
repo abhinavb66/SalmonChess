@@ -6,6 +6,7 @@ import math
 
 import cozy_chess as cc
 
+import common
 import eval
 import minimax
 
@@ -129,6 +130,22 @@ def test_mate_score_is_ply_adjusted():
     assert minimax._evaluate_terminal(mate, 1) == -(minimax.MATE - 1)
     assert minimax._evaluate_terminal(mate, 3) == -(minimax.MATE - 3)
     assert minimax._evaluate_terminal(mate, 1) < minimax._evaluate_terminal(mate, 3)
+
+
+#Guard: the draw/mate rules at their edges, above all mate against fifty-move.
+def test_terminal_result_edge_cases():
+    cases = [
+        ("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", "loss"),             #mate
+        ("7k/6Q1/6K1/8/8/8/8/8 b - - 100 80", "loss"),          #mate beats fifty-move
+        ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", "draw"),             #stalemate
+        ("4k3/8/8/8/8/8/8/R3K3 w - - 99 80", None),             #one short of fifty-move
+        ("4k3/8/8/8/8/8/8/R3K3 w - - 100 80", "draw"),          #fifty-move
+        ("4k3/8/8/8/8/8/8/R3K2r w - - 100 80", "draw"),         #in check with evasions, fifty-move
+        ("4k3/8/8/8/8/8/8/R3K2r w - - 0 1", None),              #in check
+        ("4k3/8/8/8/8/8/8/4KB2 w - - 0 1", "draw"),             #insufficient material
+    ]
+    for fen, expected in cases:
+        assert common.terminal_result(cc.Board.from_fen(fen)) == expected, fen
 
 
 def test_quiescence_quiet_position_is_static():
