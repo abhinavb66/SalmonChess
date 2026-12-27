@@ -4,10 +4,20 @@
 #it to the classical alpha-beta search.
 #Built by Abhinav Brahmarouthu
 
+import os
+
+import book
 import common
 import minimax
 
 VERSION = "0.1"
 
+
+#The book is opt-in, so matches measure the search by default.
+def bestMove(board, depth, time, history):
+    move = book.probe(board, os.environ.get("SALMON_BOOK"))
+    return move or minimax.bestMove(board, depth=depth, time=time, history=history)
+
+
 if __name__ == "__main__":
-    common.run_uci_loop("Salmon" + VERSION, "Abhinav Brahmarouthu", minimax.bestMove)
+    common.run_uci_loop("Salmon" + VERSION, "Abhinav Brahmarouthu", bestMove)
