@@ -12,6 +12,12 @@ let latest = null, busy = false, again = false, idle = Promise.resolve();
 //resolves when no board sync is in flight (app.js swaps boards only then)
 export const whenIdle = () => idle;
 
+//one colour per position in engines.json; unlisted engines stay neutral
+export const avatarClass = (engines, id) => {
+  const i = engines.findIndex((e) => e.id === id);
+  return i < 0 ? "you" : "bot" + (i % 4);
+};
+
 const engineOf = (app, color) => {
   const id = color === "w" ? app.state.engine_white_id : app.state.engine_black_id;
   return app.engines.find((e) => e.id === id) || {id, label: id, icon: "robot", elo: null};
@@ -60,7 +66,7 @@ function card(app, color) {
   const ahead = Math.max(0, color === "w" ? lead : -lead);
   const sub = human ? (st.mode === "human_vs_human" ? "" : color === "w" ? "White" : "Black") : (eng.elo ? "~" + eng.elo : "");
   const think = app.thinking === color ? `<span class="thinking">thinking <span class="dots"><b></b><b></b><b></b></span></span>` : "";
-  return `<div class="player"><div class="av ${human ? "you" : eng.id === "salmon_nnue" ? "nnue" : "cls"}"><i class="ti ti-${human ? "user" : esc(eng.icon || "robot")}"></i></div>
+  return `<div class="player"><div class="av ${human ? "you" : avatarClass(app.engines, eng.id)}"><i class="ti ti-${human ? "user" : esc(eng.icon || "robot")}"></i></div>
     <div><div>${esc(sideName(app, color))}</div><div class="sub">${esc(sub)}</div></div>
     <div class="captured">${taken.map((c) => GLYPH[c]).join("")}${ahead ? ` <span class="adv">+${ahead}</span>` : ""}</div>${think}</div>`;
 }
@@ -145,9 +151,11 @@ async function syncBoard() {
 }
 
 //actions: {humanMove, undo, flip, resign, newGame, rematch, gotoPly, retry}
+//board is null when it couldn't be created: cards, moves and controls still work
 export async function renderPlay(app, board, actions) {
   latest = {app, board, actions};
   paint(app);
+  if (!board) return;
   if (busy) { again = true; return; }
   busy = true;
   let release; idle = new Promise((r) => { release = r; });
