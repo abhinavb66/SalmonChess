@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 gauntlet_results*.jsonl
 h2h_results.jsonl
+gauntlet_results*-pgn/
+h2h_results-pgn/
 data/
 rust/target/
 *.so

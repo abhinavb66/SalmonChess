@@ -6,7 +6,8 @@
 #game result is appended (under a lock) to a single JSONL file, so the run is
 #resumable across restarts: rerun `python3 gauntlet.py` and it continues with
 #only the not-yet-played games. Run `python3 gauntlet.py report` at any time to
-#summarize results so far.
+#summarize results so far. Each game's moves are saved as its own PGN in
+#<results name>-pgn/ beside the JSONL, which records the filename.
 #
 #Salmon uses a FIXED DEPTH by default so its strength is independent of CPU
 #contention when many workers saturate the cores (a time budget would search
@@ -19,6 +20,8 @@
 #  GAUNTLET_SALMON_DEPTH=6                 GAUNTLET_SALMON_TIME=<seconds, overrides depth>
 #  GAUNTLET_SF_TIME=0.3                    GAUNTLET_RESULTS=<results jsonl path>
 
+import datetime
+import itertools
 import json
 import math
 import os
@@ -28,6 +31,7 @@ import multiprocessing as mp
 
 import chess
 import chess.engine
+import chess.pgn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 #Engine under test; GAUNTLET_ENGINE selects the entry script (e.g. SalmonNNUE.py).
@@ -72,7 +76,60 @@ def _adjudicate(board):
     return None
 
 
-#Play one game; return (salmon_score in {0,0.5,1}, plies, termination_str).
+def pgn_dir(results):
+    return os.path.splitext(results)[0] + "-pgn"
+
+
+def _name(script):
+    return os.path.splitext(os.path.basename(script))[0]
+
+
+def _limit_str(limit):
+    return f"depth {limit.depth}" if limit.time is None else f"{limit.time:g}s/move"
+
+
+#A finished game as PGN. `first` and `second` are (name, limit, elo or None) of
+#play_game's two engines.
+def game_pgn(board, score, first_white, term, first, second, event, round_):
+    game = chess.pgn.Game.from_board(board)
+    white, black = (first, second) if first_white else (second, first)
+    white_score = score if first_white else 1.0 - score
+    h = game.headers
+    h["Event"] = event
+    h["Date"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y.%m.%d")
+    h["Round"] = str(round_)
+    #from the score: board.result() is "*" for an adjudicated game
+    h["Result"] = {1.0: "1-0", 0.5: "1/2-1/2", 0.0: "0-1"}[white_score]
+    for colour, (name, limit, elo) in (("White", white), ("Black", black)):
+        h[colour] = name
+        h[colour + "TimeControl"] = _limit_str(limit)  #PGN has no per-move TimeControl
+        if elo is not None:
+            h[colour + "Elo"] = str(elo)
+    if term == "rules":
+        h["Termination"] = "normal"
+        h["Reason"] = board.outcome(claim_draw=True).termination.name.lower().replace("_", " ")
+    else:
+        h["Termination"] = "adjudication"
+        h["Reason"] = (f"material at the {MAX_PLIES}-ply cap" if board.ply() >= MAX_PLIES
+                       else "material, after an engine returned no move")
+    return game
+
+
+#Write one game to its own file and return the filename. Exclusive creation
+#never overwrites: a resumed run can replay a game index, and workers race.
+def save_pgn(game, directory, stem):
+    os.makedirs(directory, exist_ok=True)
+    for i in itertools.count(1):
+        name = f"{stem}.pgn" if i == 1 else f"{stem}-{i}.pgn"
+        try:
+            with open(os.path.join(directory, name), "x", encoding="utf-8") as f:
+                print(game, file=f, end="\n\n")
+            return name
+        except FileExistsError:
+            pass
+
+
+#Play one game; return (salmon_score in {0,0.5,1}, plies, termination_str, board).
 def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
     board = chess.Board()
     while not board.is_game_over(claim_draw=True) and board.ply() < MAX_PLIES:
@@ -94,7 +151,7 @@ def play_game(salmon, stockfish, salmon_white, salmon_limit, sf_limit):
         score = 0.5
     else:
         score = 1.0 if (winner == chess.WHITE) == salmon_white else 0.0
-    return score, board.ply(), term
+    return score, board.ply(), term, board
 
 
 #Worker process: drain tasks from the queue, append each result under the lock.
@@ -111,10 +168,14 @@ def _worker(task_q, lock):
                 break
             stockfish.configure({"UCI_LimitStrength": True, "UCI_Elo": anchor})
             salmon_white = (gidx % 2 == 0)
-            score, plies, term = play_game(salmon, stockfish, salmon_white,
-                                           salmon_limit, sf_limit)
+            score, plies, term, board = play_game(salmon, stockfish, salmon_white,
+                                                  salmon_limit, sf_limit)
+            game = game_pgn(board, score, salmon_white, term,
+                            (_name(ENGINE_SCRIPT), salmon_limit, None),
+                            ("Stockfish", sf_limit, anchor), "SalmonChess gauntlet", gidx + 1)
+            pgn = save_pgn(game, pgn_dir(RESULTS), f"{anchor}-g{gidx + 1:03d}")
             line = json.dumps({"anchor": anchor, "salmon_white": salmon_white,
-                               "score": score, "plies": plies, "term": term})
+                               "score": score, "plies": plies, "term": term, "pgn": pgn})
             with lock:
                 with open(RESULTS, "a") as f:
                     f.write(line + "\n")
@@ -245,11 +306,15 @@ def h2h(games=20):
         for g in range(games):
             a_white = (g % 2 == 0)
             #play_game scores its first engine; pass A as "salmon".
-            score, plies, term = play_game(eng_a, eng_b, a_white, limit, limit)
+            score, plies, term, board = play_game(eng_a, eng_b, a_white, limit, limit)
             a_score += score
+            game = game_pgn(board, score, a_white, term, (_name(script_a), limit, None),
+                            (_name(script_b), limit, None), "SalmonChess h2h", g + 1)
+            pgn = save_pgn(game, pgn_dir(H2H_RESULTS), f"g{g + 1:03d}")
             with open(H2H_RESULTS, "a") as f:
                 f.write(json.dumps({"a": script_a, "b": script_b, "a_white": a_white,
-                                    "a_score": score, "plies": plies, "term": term}) + "\n")
+                                    "a_score": score, "plies": plies, "term": term,
+                                    "pgn": pgn}) + "\n")
             print(f"  game {g + 1}/{games}  {script_a}={'W' if a_white else 'B'}  "
                   f"score={score}  {plies}p {term}", flush=True)
     finally:
