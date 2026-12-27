@@ -7,11 +7,14 @@ import subprocess
 import sys
 import time
 
+import chess
 import cozy_chess as cc
 
 import common
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "UI"))
+from uci_client import UCIClient  # noqa: E402
 
 #Entry points under test: (script, expected id-name prefix). SalmonNNUE runs
 #on its random-net fallback here (SALMON_NNUE_NET is not required), so the
@@ -100,6 +103,35 @@ def test_uci_smoke():
 #installed (SalmonNNUE prefers Rust otherwise).
 def test_uci_smoke_python_backend():
     _smoke("SalmonNNUE.py", "SalmonNNUE", extra_env={"SALMON_NNUE_ENGINE": "python"})
+
+
+#A game through the web UI's own client: every engine must parse the move list
+#python-chess produces, including castling, en passant and promotion.
+def test_ui_client_move_list():
+    board = chess.Board()
+    for u in ("e2e4 g8f6 e4e5 d7d5 e5d6 e7e6 d6c7 f8e7 g1f3 e8g8 "
+              "c7b8n a8b8 f1e2 b7b6 e1g1").split():
+        move = chess.Move.from_uci(u)
+        assert move in board.legal_moves, u
+        board.push(move)
+    queenside = chess.Board("r3k3/3p3P/8/8/8/8/3P2p1/R3K3 w Qq - 0 1")
+    for u in "e1c1 e8c8 h7h8q d8h8 d1e1 g2g1r".split():
+        move = chess.Move.from_uci(u)
+        assert move in queenside.legal_moves, u
+        queenside.push(move)
+    for script, _ in ENGINES:
+        eng = UCIClient(cmd=[sys.executable, "-u", os.path.join(HERE, script)])
+        sent = []
+        send = eng._send
+        eng._send = lambda line: (sent.append(line), send(line))
+        try:
+            for game in (board, queenside):
+                move = eng.bestmove(game, movetime_ms=100)
+                assert chess.Move.from_uci(move) in game.legal_moves, (script, move)
+            assert [l.split()[1] for l in sent if l.startswith("position")] == ["startpos", "fen"]
+            assert all(" moves " in l for l in sent if l.startswith("position"))
+        finally:
+            eng.quit()
 
 
 if __name__ == "__main__":

@@ -278,6 +278,84 @@ def test_failed_handshake_kills_engine_process():
                 p.wait()
 
 
+class RecordingClient(uci_client.UCIClient):
+    """The real client's protocol lines, with no process behind it."""
+    made = []
+
+    def __init__(self, cmd=None):
+        self.read_timeout, self.sent = 1.0, []
+        RecordingClient.made.append(self)
+
+    def _send(self, line):
+        self.sent.append(line)
+
+    def _read_until_prefix(self, prefix, timeout=None):
+        board = server.state["board"]
+        return "bestmove " + sorted(m.uci() for m in board.legal_moves)[0]
+
+    def positions(self):
+        return [line for line in self.sent if line.startswith("position")]
+
+    def quit(self):
+        pass
+
+
+def recording_game(**setup):
+    RecordingClient.made = []
+    server.UCIClient = RecordingClient
+    try:
+        c = client()
+        assert c.post("/api/new_game", json=setup).status_code == 200
+    finally:
+        server.UCIClient = FakeUCIClient
+    return c, RecordingClient.made
+
+
+def test_engine_receives_the_moves_played():
+    c, (engine,) = recording_game(mode="human_vs_engine", human_color="w")
+    for u in ["e2e4", "d2d4"]:
+        c.post("/api/move", json={"uci": u})
+        s = c.post("/api/engine_move").get_json()
+    first, reply = s["history"][:2]
+    assert engine.positions() == [
+        f"position startpos moves {first}",
+        f"position startpos moves {first} {reply} d2d4",
+    ]
+
+
+def test_engine_receives_moves_from_a_fen_start_and_after_undo():
+    fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 7"
+    c, (engine,) = recording_game(mode="human_vs_engine", human_color="w", fen=fen)
+    #a client may send castling as king-takes-rook; engines only know e1g1
+    c.post("/api/move", json={"uci": "e1h1"})
+    reply = c.post("/api/engine_move").get_json()["history"][-1]
+    assert engine.positions()[-1] == f"position fen {fen} moves e1g1"
+    c.post("/api/undo")
+    c.post("/api/move", json={"uci": "e1c1"})
+    c.post("/api/engine_move")
+    assert engine.positions()[-1] == f"position fen {fen} moves e1c1"
+    assert reply not in engine.positions()[-1].split()
+
+
+def test_engine_to_move_first_gets_the_bare_start():
+    fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 37"
+    c, (engine,) = recording_game(mode="human_vs_engine", human_color="w", fen=fen)
+    c.post("/api/engine_move")
+    assert engine.positions() == [f"position fen {fen}"]
+    c, (engine,) = recording_game(mode="human_vs_engine", human_color="b")
+    c.post("/api/engine_move")
+    assert engine.positions() == ["position startpos"]
+
+
+def test_both_engines_in_a_match_see_the_whole_game():
+    c, (white, black) = recording_game(mode="engine_vs_engine")
+    for _ in range(3):
+        s = c.post("/api/engine_move").get_json()
+    h = s["history"]
+    assert white.positions() == ["position startpos", f"position startpos moves {h[0]} {h[1]}"]
+    assert black.positions() == [f"position startpos moves {h[0]}"]
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
