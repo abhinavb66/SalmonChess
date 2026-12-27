@@ -13,7 +13,7 @@ ENGINES = {
 #on slow ones, against a 75-min job timeout; 40 keeps the slowest near 50 min.
 GAMES_PER_JOB = 40
 
-_SHARED = ["gauntlet.py", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
+_SHARED = ["gauntlet.py", "openings.txt", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
 _PATHS = {
     "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py"],
     "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],

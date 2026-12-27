@@ -1,7 +1,12 @@
+import json
 import os
+import subprocess
+import sys
 import tempfile
 
-from ci import report
+from ci import matrix, report
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "report.py")
 
 def _scores(n, wins):  #n games, `wins` of them won, rest lost
     return [1.0] * wins + [0.0] * (n - wins)
@@ -44,6 +49,7 @@ def test_short_games_fail():
 def test_no_engines_passes():
     md, ok = report.render([], {}, {"pr": [], "base": []}, 4, "abc1234")
     assert ok and "No engine changes" in md
+    assert md.startswith(report.MARKER)  #or the next run would not find the comment
 
 def test_missing_ref_renders_and_fails():
     g = {("salmon", "pr"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
@@ -71,6 +77,9 @@ def test_load_gauntlet_skips_bad_lines_and_names():
             f.write('{"anchor": 1800, "score": 1.0}\n{"anchor": 18\n{"anchor": 1800}\n')
         open(os.path.join(d, "stray.jsonl"), "w").close()
         open(os.path.join(d, "notes.txt"), "w").close()
+        os.mkdir(os.path.join(d, "salmon-pr-1800-pgn"))  #gauntlet.py's PGNs sit beside the jsonl
+        with open(os.path.join(d, "salmon-pr-1800-pgn", "1800-g001.pgn"), "w") as f:
+            f.write('[Result "1-0"]\n\n1. e4 1-0\n')
         assert report.load_gauntlet(d) == {("salmon", "pr"): {1800: [1.0]}}
 
 def test_render_nnue():
@@ -91,6 +100,42 @@ def test_render_pure():
     assert ok and "### SalmonPure (1 s/move)" in md and "### Salmon (" not in md
     assert "Speed (nps" in md and "+25%" in md and "50.0k" in md
     assert "Fixed-depth-5 node count: changed (main 9 → PR 7)" in md and "Games: 12/12" in md
+
+#Returns (exit code, comment markdown) of the command the workflow runs
+def _cli(d, engines):
+    out = os.path.join(d, "report.md")
+    r = subprocess.run(
+        [sys.executable, SCRIPT, "--engines", json.dumps(engines),
+         "--results", os.path.join(d, "results"), "--bench-dir", os.path.join(d, "bench"),
+         "--sha", "abc1234def", "--out", out],
+        capture_output=True, text=True, timeout=30)
+    assert os.path.exists(out), r.stderr
+    with open(out, encoding="utf-8") as f:
+        return r.returncode, f.read()
+
+def test_cli_reads_artifacts_and_exit_status_follows_them():
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(os.path.join(d, "results"))
+        os.mkdir(os.path.join(d, "bench"))
+        for ref in ("pr", "base"):
+            for a in (1800, 2000, 2200):
+                with open(os.path.join(d, "results", "salmon-%s-%d.jsonl" % (ref, a)), "w") as f:
+                    f.write('{"score": 0.5}\n' * matrix.GAMES_PER_JOB)
+            with open(os.path.join(d, "bench", "bench-%s-1-salmon.json" % ref), "w") as f:
+                json.dump({"salmon": {"nps": 1000.0, "nodes": 1}}, f)
+        status, md = _cli(d, ["salmon"])
+        n = 6 * matrix.GAMES_PER_JOB
+        assert status == 0 and "abc1234\n" in md and "Games: %d/%d" % (n, n) in md
+        os.remove(os.path.join(d, "results", "salmon-pr-2000.jsonl"))
+        status, md = _cli(d, ["salmon"])
+        assert status == 1 and "Failed" in md
+
+def test_cli_without_artifacts():
+    with tempfile.TemporaryDirectory() as d:
+        status, md = _cli(d, [])  #neither directory exists when no engine changed
+        assert status == 0 and "No engine changes" in md
+        status, md = _cli(d, ["pure"])
+        assert status == 1 and "Failed" in md
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

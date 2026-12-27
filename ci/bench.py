@@ -13,19 +13,21 @@ import statistics
 import sys
 import time
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--root", default=".")
-ap.add_argument("--engines", default="salmon,nnue,pure")
-ap.add_argument("--reps", type=int, default=3)
-ap.add_argument("--out", required=True)
-args = ap.parse_args()
-engines = args.engines.split(",")
-sys.path.insert(0, os.path.abspath(args.root))
-
 import cozy_chess as cc
 
-FENS = [None, "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1"]
-REPS = args.reps
+#Opening, tactical and quiet middlegames, endgames: a change that only matters
+#in one phase must still move the numbers
+FENS = [
+    None,
+    "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R w KQkq - 1 5",  #Italian
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",  #tactics (Kiwipete)
+    "r2q1rk1/pp2bppp/2n1bn2/3p4/3N4/2N1B1P1/PP2PPBP/R2Q1RK1 w - - 5 11",  #quiet
+    "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",  #rook endgame
+    "8/5pk1/4p1p1/3n3p/7P/4BPP1/5K2/8 b - - 0 40",  #bishop vs knight
+]
+DEPTH = 5           #of the alpha-beta searches
+NNUE_SIMS = 8000    #per position, timed
+REPS = 3
 
 
 def boards():
@@ -43,14 +45,14 @@ def cpu():
     return platform.processor()
 
 
-#Fixed depth-5 alpha-beta: `search` is a module with bestMove and a nodes counter
+#Fixed-depth alpha-beta: `search` is a module with bestMove and a nodes counter
 def bench_alphabeta(search, **kw):
     rates, nodes = [], 0
     for _ in range(REPS):
         n = t = 0
         for b in boards():
             t0 = time.perf_counter()
-            search.bestMove(b, depth=5, time=math.inf, **kw)
+            search.bestMove(b, depth=DEPTH, time=math.inf, **kw)
             t += time.perf_counter() - t0
             n += search.nodes
         rates.append(n / t)
@@ -85,23 +87,46 @@ def bench_nnue():
         t = 0
         for b in boards():
             t0 = time.perf_counter()
-            rust_engine.bestMove(b, time=math.inf, engine=engine, max_sims=20000)
+            rust_engine.bestMove(b, time=math.inf, engine=engine, max_sims=NNUE_SIMS)
             t += time.perf_counter() - t0
-        rates.append(2 * 20000 / t)
-    sig = str(rust_engine.bestMove(cc.Board(), time=math.inf, engine=engine, max_sims=2000))
-    if hasattr(engine, "root_stats"):  #older trees: best move alone
-        visits = sorted((u, v) for u, v, _ in engine.root_stats(cc.Board().fen(), [], 2000))
-        sig += " " + hashlib.sha1(repr(visits).encode()).hexdigest()[:8]
-    return {"sims_per_s": statistics.median(rates), "signature": sig}
+        rates.append(len(FENS) * NNUE_SIMS / t)
+    return {"sims_per_s": statistics.median(rates),
+            "signature": nnue_signature(rust_engine, engine)}
 
 
-out = {"cpu": cpu()}
-if "salmon" in engines:
-    out["salmon"] = bench_salmon()
-if "nnue" in engines:
-    out["nnue"] = bench_nnue()
-if "pure" in engines:
-    out["pure"] = bench_pure()
-with open(args.out, "w") as f:
-    json.dump(out, f, indent=2)
-print(json.dumps(out, indent=2))
+#The start position's best move, and a hash of every position's search
+def nnue_signature(rust_engine, engine):
+    results = []
+    for b in boards():
+        results.append(str(rust_engine.bestMove(b, time=math.inf, engine=engine, max_sims=2000)))
+        if hasattr(engine, "root_stats"):  #older trees: best move alone
+            results.append(sorted((u, v) for u, v, _ in engine.root_stats(b.fen(), [], 2000)))
+    return "%s %s" % (results[0], hashlib.sha1(repr(results).encode()).hexdigest()[:8])
+
+
+def main():
+    global REPS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--engines", default="salmon,nnue,pure")
+    ap.add_argument("--reps", type=int, default=REPS)
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+    engines = args.engines.split(",")
+    REPS = args.reps
+    sys.path.insert(0, os.path.abspath(args.root))
+
+    out = {"cpu": cpu()}
+    if "salmon" in engines:
+        out["salmon"] = bench_salmon()
+    if "nnue" in engines:
+        out["nnue"] = bench_nnue()
+    if "pure" in engines:
+        out["pure"] = bench_pure()
+    with open(args.out, "w") as f:
+        json.dump(out, f, indent=2)
+    print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()

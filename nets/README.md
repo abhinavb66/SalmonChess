@@ -34,6 +34,14 @@ The v1 net (600k depth-8 positions, crossover ~1400 vs Stockfish anchors)
 predates this scheme and exists only in git history
 (`git show 6d690d7:nets/salmon_nnue.npz`, pre-#8 `main`).
 
+**Ratings from before and after the opening list aren't directly
+comparable.** Every number above was measured with all games starting from the
+initial position. `gauntlet.py` (gauntlet and h2h) now plays the openings in
+`openings.txt`, each once with either colour: 50 lines of 8 plies, all between
+-0.20 and +0.55 pawns for White by Stockfish 16 at depth 18 (1 thread, 64 MB
+hash). Compare a candidate net with the current default in runs on the same
+list.
+
 Strength numbers are ballpark: 8 games/anchor and 10-game h2h on one idle
 16-core machine; both engines are deterministic, so h2h games can repeat.
 Elo is relative to Stockfish's `UCI_Elo` scale. Classical Salmon measures
