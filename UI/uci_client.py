@@ -22,10 +22,16 @@ class UCIClient:
             text=True,
             bufsize=1,
         )
-        self._send("uci")
-        self._read_until_prefix("uciok")
-        self._send("isready")
-        self._read_until_prefix("readyok")
+        try:
+            self._send("uci")
+            self._read_until_prefix("uciok")
+            self._send("isready")
+            self._read_until_prefix("readyok")
+        except BaseException:
+            #the caller never gets this object, so nobody else can stop the process
+            self.proc.kill()
+            self.proc.wait()
+            raise
 
     def _send(self, line):
         if self.proc.poll() is not None:
