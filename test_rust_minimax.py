@@ -209,6 +209,30 @@ def test_exact_value_parity():
                 f"{fen} delta={delta} tt={use_tt}: {(score, minimax.nodes)} != {got}"
 
 
+#A full table forgets the same positions in both languages. The sizes are small
+#enough to fill many times over.
+def test_table_limit_parity():
+    if not rust_minimax.AVAILABLE:
+        return _skip()
+    assert rs.TT_LIMIT == minimax.TT_LIMIT
+    unlimited = minimax.TT_LIMIT
+    try:
+        for fen, depth in POSITIONS[3:]:
+            board, depth = cc.Board.from_fen(fen), min(depth, 4)
+            for size in (1, 7, 100):
+                minimax.TT_LIMIT = size
+                minimax.nodes = 0
+                minimax._tt.clear()
+                minimax._history.clear()
+                for k in minimax._killers:
+                    k[0] = k[1] = None
+                py = minimax.negamax(board, depth, -INF, INF), minimax.nodes
+                got = rs.classic_value(fen, [], depth, True, True, size)
+                assert py == got, f"{fen} size {size}: python {py} != rust {got}"
+    finally:
+        minimax.TT_LIMIT = unlimited
+
+
 def test_null_move_and_time_budget():
     if not rust_minimax.AVAILABLE:
         return _skip()

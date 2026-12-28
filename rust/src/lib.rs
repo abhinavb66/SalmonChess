@@ -54,12 +54,14 @@ fn search_classic(
 
 //Parity hook: minimax.negamax with a full window, as (score, nodes).
 #[pyfunction]
+#[pyo3(signature = (fen, history, depth, delta, use_tt, tt_limit=ab::TT_LIMIT))]
 fn classic_value(
     py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool, use_tt: bool,
+    tt_limit: usize,
 ) -> PyResult<(i32, u64)> {
     let board = parse_board(fen)?;
     Ok(py.detach(|| {
-        let mut search = ab::Search::new(&Classic, &history, delta, use_tt, true);
+        let mut search = ab::Search::new(&Classic, &history, delta, use_tt, true, tt_limit);
         let score = search.value(&board, depth);
         (score, search.nodes)
     }))
@@ -139,13 +141,16 @@ impl RustEngine {
     }
 
     //Parity hook: alphabeta.negamax with a full window, as (score, nodes).
+    #[pyo3(signature = (fen, history, depth, delta, use_tt, tt_limit=ab::TT_LIMIT))]
+    #[allow(clippy::too_many_arguments)]
     fn ab_value(
         &self, py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool,
-        use_tt: bool,
+        use_tt: bool, tt_limit: usize,
     ) -> PyResult<(i32, u64)> {
         let board = parse_board(fen)?;
         Ok(py.detach(|| {
-            let mut search = ab::Search::new(&self.net, &history, delta, use_tt, false);
+            let mut search =
+                ab::Search::new(&self.net, &history, delta, use_tt, false, tt_limit);
             let score = search.value(&board, depth);
             (score, search.nodes)
         }))
@@ -221,6 +226,7 @@ impl RustEngine {
 #[pymodule]
 fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__doc__", "Rust searches and NNUE inference for the SalmonChess engines")?;
+    m.add("TT_LIMIT", ab::TT_LIMIT)?;
     m.add_function(wrap_pyfunction!(zobrist_hash, m)?)?;
     m.add_function(wrap_pyfunction!(legal_moves_uci, m)?)?;
     m.add_function(wrap_pyfunction!(search_classic, m)?)?;

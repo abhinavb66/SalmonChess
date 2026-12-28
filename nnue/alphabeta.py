@@ -21,7 +21,7 @@ from common import to_uci, repeated_positions
 import minimax
 from nnue.network import Accumulator, policy_index
 from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
-                     _MAX_PLY, _Timeout, _is_capture, _mvv_lva, _victim_value,
+                     _MAX_PLY, Table, _Timeout, _is_capture, _mvv_lva, _victim_value,
                      _evaluate_terminal, _tt_store_score, _tt_load_score)
 
 #Experiment switch, off so SalmonNNUEPure stays "pure": rank quiet moves by the
@@ -34,7 +34,7 @@ POLICY_MIN_DEPTH = 2
 _policy_cache = (None, None)    #(net, its policy weights transposed)
 
 nodes = 0                       #positions visited in the current search
-_tt = {}                        #zobrist key -> (depth, value, flag, best_move)
+_tt = Table()                   #zobrist key -> (depth, value, flag, best_move)
 _killers = [[None, None] for _ in range(_MAX_PLY)]
 _history = {}
 
@@ -216,7 +216,7 @@ def negamax(board, acc, net, depth, alpha, beta, ply=0, deadline=None, delta=Tru
             flag = _EXACT
         prev = _tt.get(h)
         if prev is None or prev[0] <= depth:       #depth-preferred replacement
-            _tt[h] = (depth, _tt_store_score(best, ply), flag, best_move)
+            _tt.store(h, (depth, _tt_store_score(best, ply), flag, best_move))
     return best
 
 

@@ -29,7 +29,38 @@ nodes = 0                       #positions visited in the current search
 #Transposition table: zobrist key -> (depth, value, flag, best_move).
 _EXACT, _LOWER, _UPPER = 0, 1, 2
 _MAX_PLY = 256
-_tt = {}
+
+#Most positions the table holds, so that a long search can't fill the memory.
+#Rust has the same limit (ab.rs, TT_LIMIT): about 300 MB there, more in Python.
+TT_LIMIT = 7_000_000
+
+
+#A dict that forgets its shallowest searches when full. They are most of the
+#entries and the cheapest to redo; forgetting the oldest cost far more nodes.
+class Table:
+    def __init__(self):
+        self._entries = {}
+
+    def __len__(self):
+        return len(self._entries)
+
+    def clear(self):
+        self._entries = {}
+
+    def get(self, key):
+        return self._entries.get(key)
+
+    #entry[0] is the search depth
+    def store(self, key, entry):
+        if len(self._entries) >= TT_LIMIT and key not in self._entries:
+            shallow = 0
+            while len(self._entries) > TT_LIMIT // 2:
+                shallow += 1
+                self._entries = {k: e for k, e in self._entries.items() if e[0] > shallow}
+        self._entries[key] = entry
+
+
+_tt = Table()
 #Move-ordering heuristics, reset per search: two killer moves per ply and a
 #(color, piece, to-square) -> cutoff-weight history table.
 _killers = [[None, None] for _ in range(_MAX_PLY)]
@@ -267,7 +298,7 @@ def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=
             flag = _EXACT
         prev = _tt.get(h)
         if prev is None or prev[0] <= depth:       #depth-preferred replacement
-            _tt[h] = (depth, _tt_store_score(best, ply), flag, best_move)
+            _tt.store(h, (depth, _tt_store_score(best, ply), flag, best_move))
     return best
 
 
@@ -305,9 +336,9 @@ def search_root(board, depth, deadline=None, pv_move=None, seen=None):
 #math.inf for a pure fixed-depth search). history is the list of position
 #hashes preceding the current one, for draw-by-repetition detection.
 def bestMove(board, depth=64, time=default_movetime, history=None):
-    global nodes, _tt, _history
+    global nodes, _history
     nodes = 0
-    _tt = {}                    #table persists across deepening iterations, not searches
+    _tt.clear()                 #table persists across deepening iterations, not searches
     _history = {}
     for k in _killers:
         k[0] = k[1] = None
