@@ -171,12 +171,27 @@ impl RustEngine {
         self.cache.lock().unwrap().as_ref().map(TreeCache::stats)
     }
 
+    //Test hook: (visits, children, evaluated) of every node in the cached tree.
+    fn cache_tree(&self) -> Vec<(u32, u8, bool)> {
+        self.cache.lock().unwrap().as_ref().map_or(vec![], TreeCache::nodes)
+    }
+
+    //Test hook: (simulations, nodes, stored states) of a cold search.
+    #[pyo3(signature = (fen, sims, max_nodes=mcts::MAX_NODES))]
+    fn tree_size(
+        &self, py: Python<'_>, fen: &str, sims: u64, max_nodes: usize,
+    ) -> PyResult<(u64, usize, usize)> {
+        py.detach(|| mcts::tree_size(&self.net, fen, sims, max_nodes))
+            .map_err(PyValueError::new_err)
+    }
+
     //Repetition-test hook: root children (uci, visits, value_sum) after `sims`
     //simulations.
+    #[pyo3(signature = (fen, history, sims, max_nodes=mcts::MAX_NODES))]
     fn root_stats(
-        &self, py: Python<'_>, fen: &str, history: Vec<u64>, sims: u64,
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, sims: u64, max_nodes: usize,
     ) -> PyResult<Vec<(String, u32, f64)>> {
-        py.detach(|| mcts::root_child_stats(&self.net, fen, &history, sims))
+        py.detach(|| mcts::root_child_stats(&self.net, fen, &history, sims, max_nodes))
             .map_err(PyValueError::new_err)
     }
 

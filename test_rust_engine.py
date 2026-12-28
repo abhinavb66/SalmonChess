@@ -224,6 +224,53 @@ def test_tree_reuse():
     assert mv == "a1a8", f"got {mv}, want a1a8"
 
 
+#Most positions are looked at only once. Such a position must not cost memory for
+#its replies or its accumulator, or a few seconds of thinking takes gigabytes.
+def test_tree_memory():
+    if not AVAILABLE:
+        return _skip()
+    eng, fen = _make_engine(), cc.Board().fen()
+    #(simulations, node slots, stored accumulators)
+    assert eng.tree_size(fen, 1) == (1, 1, 0)       #the root, evaluated
+    assert eng.tree_size(fen, 2) == (2, 21, 0)      #its 20 replies, one evaluated
+    sims, slots, states = eng.tree_size(fen, 5000)
+    assert sims == 5000
+    assert states < sims / 4, f"{states} accumulators for {sims} simulations"
+    assert slots < 25 * sims, f"{slots} slots for {sims} simulations"
+
+
+#A full tree is pruned to its well-visited part, and the search goes on.
+def test_tree_size_limit():
+    if not AVAILABLE:
+        return _skip()
+    eng, limit = _make_engine(), 2000
+    for sims in (500, 3000, 5000):
+        done, slots, _ = eng.tree_size(cc.Board().fen(), sims, limit)
+        assert done == sims
+        assert slots < limit + 218                  #at most one block past it
+    #no simulation is lost at the root, and the best move still stands out
+    fen = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"
+    stats = eng.root_stats(fen, [], 5000, limit)
+    assert sum(visits for _, visits, _ in stats) == 4999
+    assert max(stats, key=lambda s: s[1])[0] == "a1a8"
+
+
+#A node whose replies were dropped between moves is evaluated again on its next
+#visit, exactly as when it was new, before its replies come back.
+def test_reuse_reevaluates_dropped_nodes():
+    if not AVAILABLE:
+        return _skip()
+    import math
+    eng, board = _make_engine(tree_reuse=True), cc.Board()
+    mv, _ = eng.search(board.fen(), [], math.inf, 60)
+    board.play(common.from_uci(board, mv))
+    before = eng.cache_tree()
+    assert any(1 < visits < 4 for visits, _, _ in before), "setup: no barely-visited node"
+    for visits, children, evaluated in before[1:]:
+        if visits < 4:
+            assert (children, evaluated) == (0, False), (visits, children, evaluated)
+
+
 #The Rust incremental accumulator (Accumulator::play, incl. castling fallback
 #and en passant) must agree with a full recompute after every move: play a
 #random game move-by-move incrementally, compare each value to eval_debug.
