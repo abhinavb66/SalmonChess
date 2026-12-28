@@ -16,8 +16,9 @@ def _cli(diff):
 def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["Salmon.py"]) == ["salmon"]
     assert matrix.engines_touched(["nnue/mcts.py"]) == ["nnue"]
-    #both NNUE engines search in the Rust extension
-    assert matrix.engines_touched(["rust/src/lib.rs"]) == ["nnue", "pure"]
+    #every engine searches in the Rust extension
+    assert matrix.engines_touched(["rust/src/lib.rs"]) == ["salmon", "nnue", "pure"]
+    assert matrix.engines_touched(["rust_minimax.py"]) == ["salmon"]
     assert matrix.engines_touched(["common.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
@@ -45,7 +46,7 @@ def test_docs_and_training_touch_no_engine():
 def test_matrix_shape():
     m = matrix.gauntlet_matrix(["salmon", "nnue"])
     assert len(m) == 12
-    assert {"engine": "salmon", "ref": "base", "anchor": 2000, "script": "Salmon.py"} in m
+    assert {"engine": "salmon", "ref": "base", "anchor": 2500, "script": "Salmon.py"} in m
     #in Rust it plays about as well as SalmonNNUE, so it meets the same opponents
     assert [j["anchor"] for j in matrix.gauntlet_matrix(["pure"]) if j["ref"] == "pr"] == [2100, 2300, 2500]
     assert all(j["script"] == "SalmonNNUEPure.py" for j in matrix.gauntlet_matrix(["pure"]))

@@ -6,14 +6,16 @@ import tempfile
 
 from ci import matrix, report
 
+ANCHORS = matrix.ENGINES["salmon"]["anchors"]
+
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "report.py")
 
 def _scores(n, wins):  #n games, `wins` of them won, rest lost
     return [1.0] * wins + [0.0] * (n - wins)
 
 def test_render_full_report():
-    g = {("salmon", "pr"): {a: _scores(4, 2) for a in (1800, 2000, 2200)},
-         ("salmon", "base"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
+    g = {("salmon", "pr"): {a: _scores(4, 2) for a in ANCHORS},
+         ("salmon", "base"): {a: _scores(4, 2) for a in ANCHORS}}
     bench = {"pr": [{"salmon": {"nps": v, "nodes": 123}, "cpu": "X"} for v in (40800.0, 40700.0, 40900.0)],
              "base": [{"salmon": {"nps": v, "nodes": 123}, "cpu": "X"} for v in (40000.0, 39900.0, 40100.0)]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
@@ -25,21 +27,21 @@ def test_render_full_report():
     assert "Games: 24/24" in md and "Runner: X" in md
 
 def test_speed_within_noise():
-    g = {("salmon", ref): {a: _scores(4, 2) for a in (1800, 2000, 2200)} for ref in ("pr", "base")}
+    g = {("salmon", ref): {a: _scores(4, 2) for a in ANCHORS} for ref in ("pr", "base")}
     bench = {"pr": [{"salmon": {"nps": v, "nodes": 1}} for v in (52000.0, 60000.0, 73000.0)],
              "base": [{"salmon": {"nps": v, "nodes": 1}} for v in (55000.0, 56000.0, 57000.0)]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
     assert ok and "+7% (within noise)" in md  #|60k-56k| < PR spread 21k
 
 def test_base_bench_missing_passes():
-    g = {("salmon", ref): {a: _scores(4, 2) for a in (1800, 2000, 2200)} for ref in ("pr", "base")}
+    g = {("salmon", ref): {a: _scores(4, 2) for a in ANCHORS} for ref in ("pr", "base")}
     bench = {"pr": [{"salmon": {"nps": 1000.0, "nodes": 1}}], "base": [{}, {}]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
     assert ok and "n/a (bench incompatible)" in md and "Failed" not in md
 
 def test_short_games_fail():
-    g = {("salmon", "pr"): {1800: _scores(3, 1), 2000: _scores(4, 2), 2200: _scores(4, 2)},
-         ("salmon", "base"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
+    g = {("salmon", "pr"): {a: _scores(3, 1) if a == ANCHORS[0] else _scores(4, 2) for a in ANCHORS},
+         ("salmon", "base"): {a: _scores(4, 2) for a in ANCHORS}}
     bench = {"pr": [{"salmon": {"nps": 1.0, "nodes": 1}}], "base": [{"salmon": {"nps": 1.0, "nodes": 2}}]}
     md, ok = report.render(["salmon"], g, bench, 4, "abc1234")
     assert not ok
@@ -52,7 +54,7 @@ def test_no_engines_passes():
     assert md.startswith(report.MARKER)  #or the next run would not find the comment
 
 def test_missing_ref_renders_and_fails():
-    g = {("salmon", "pr"): {a: _scores(4, 2) for a in (1800, 2000, 2200)}}
+    g = {("salmon", "pr"): {a: _scores(4, 2) for a in ANCHORS}}
     md, ok = report.render(["salmon"], g, {"pr": [], "base": []}, 4, "abc1234")
     assert not ok and "n/a" in md and "Games: 12/24" in md
 
@@ -118,7 +120,7 @@ def test_cli_reads_artifacts_and_exit_status_follows_them():
         os.mkdir(os.path.join(d, "results"))
         os.mkdir(os.path.join(d, "bench"))
         for ref in ("pr", "base"):
-            for a in (1800, 2000, 2200):
+            for a in ANCHORS:
                 with open(os.path.join(d, "results", "salmon-%s-%d.jsonl" % (ref, a)), "w") as f:
                     f.write('{"score": 0.5}\n' * matrix.GAMES_PER_JOB)
             with open(os.path.join(d, "bench", "bench-%s-1-salmon.json" % ref), "w") as f:
@@ -126,7 +128,7 @@ def test_cli_reads_artifacts_and_exit_status_follows_them():
         status, md = _cli(d, ["salmon"])
         n = 6 * matrix.GAMES_PER_JOB
         assert status == 0 and "abc1234\n" in md and "Games: %d/%d" % (n, n) in md
-        os.remove(os.path.join(d, "results", "salmon-pr-2000.jsonl"))
+        os.remove(os.path.join(d, "results", "salmon-pr-%d.jsonl" % ANCHORS[1]))
         status, md = _cli(d, ["salmon"])
         assert status == 1 and "Failed" in md
 
