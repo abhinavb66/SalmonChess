@@ -1,7 +1,8 @@
 //PUCT MCTS, a faithful transcription of nnue/mcts.py (post visit-fix). Uses an
 //index-based arena so the recursive `simulate` never holds a node borrow across
-//the recursive call. Node boards/accumulators are materialized lazily on first
-//visit, exactly like the Python search.
+//the recursive call. It makes the same decisions as the Python search but stores
+//less: most nodes are visited once, so a node gets its children only on its
+//second visit and keeps its board/accumulator only once it is well visited.
 
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -33,24 +34,51 @@ use crate::uci::{self, Terminal};
 const CPUCT: f64 = 1.5;
 const FPU_REDUCTION: f64 = 0.3;
 
+//Visits before a node keeps its state (~2KB) instead of having it recomputed
+//from its parent's on each visit. About a tenth of the nodes get there.
+const KEEP_STATE_VISITS: u32 = 8;
+//When a tree reaches this many nodes (40 bytes each), it is pruned to its
+//well-visited part, so that a long think can't fill the memory: at most about
+//1.4GB with the kept states.
+pub const MAX_NODES: usize = 20_000_000;
+const PRUNE_KEEP_VISITS: u32 = 8;
+
 struct NodeState {
     board: Board,
     acc: Accumulator,
 }
 
+impl NodeState {
+    fn child(&self, net: &Net, mv: Move) -> NodeState {
+        let mut board = self.board.clone();
+        board.play_unchecked(mv);
+        let acc = self.acc.play(net, &self.board, mv, &board);
+        NodeState { board, acc }
+    }
+}
+
 struct Node {
-    mv: Option<Move>,
     prior: f64,
-    visits: u32,
     value_sum: f64,
-    children: Option<(usize, usize)>, // (arena start, count); None = unexpanded
-    state: Option<Box<NodeState>>,    // materialized lazily
+    state: Option<Box<NodeState>>,
+    visits: u32,
+    first_child: u32,  // arena index
+    child_count: u8,   // 0 = children not attached; no position has over 218 moves
+    mv: Option<Move>,
     terminal: Option<Terminal>,
+    evaluated: bool,   // the net has valued it, so the next visit attaches children
 }
 
 impl Node {
     fn stub(mv: Option<Move>, prior: f64) -> Node {
-        Node { mv, prior, visits: 0, value_sum: 0.0, children: None, state: None, terminal: None }
+        Node {
+            prior, value_sum: 0.0, state: None, visits: 0, first_child: 0, child_count: 0, mv,
+            terminal: None, evaluated: false,
+        }
+    }
+    //(arena start, count)
+    fn children(&self) -> Option<(usize, usize)> {
+        (self.child_count > 0).then_some((self.first_child as usize, self.child_count as usize))
     }
     fn q(&self) -> f64 {
         if self.visits > 0 {
@@ -69,8 +97,8 @@ struct Tree {
 //visit counts, so relocate keeps a node's children block only if the node has
 //MIN_KEEP_VISITS — a barely-visited node re-expands on its next visit for one
 //net eval, same as cold, while its own visits/value_sum are always retained.
-//REUSE_MAX_NODES is a hard backstop (~56 bytes/node once states are stripped:
-//1M nodes ~ 56MB): past it, further blocks are truncated the same way. Reuse
+//REUSE_MAX_NODES is a hard backstop (40 bytes/node once states are stripped:
+//1M nodes ~ 40MB): past it, further blocks are truncated the same way. Reuse
 //must be a head start, never a memory liability (an unbounded cache once grew
 //until a gauntlet engine stopped answering within the move budget).
 const MIN_KEEP_VISITS: u32 = 4;
@@ -94,35 +122,36 @@ impl TreeCache {
     pub fn stats(&self) -> (usize, u32) {
         (self.tree.arena.len(), self.tree.arena[0].visits)
     }
+    //Test hook: (visits, children, evaluated) per node.
+    pub fn nodes(&self) -> Vec<(u32, u8, bool)> {
+        self.tree.arena.iter().map(|n| (n.visits, n.child_count, n.evaluated)).collect()
+    }
 }
 
-//Move the subtree rooted at `root` into a fresh arena, applying the retention
-//policy: every relocated node's state is dropped (boards/accumulators, ~2KB
-//per visited node, rematerialize lazily on the next search exactly as they
-//would in a cold tree), and a node's children block is dropped — children set
-//back to None, so it re-expands on visit — unless the node is well-visited
-//and the arena is under the backstop. The root's block is always kept: it is
+//Move the subtree rooted at `root` into a fresh arena, applying a retention
+//policy (between moves, or when a search's tree is full): every relocated node's state is dropped (~2KB each, recomputed on the
+//next search exactly as in a cold tree), and a node's children block is
+//dropped — so it is evaluated afresh on visit — unless the node has `min_visits`
+//and the arena is under `max_nodes`. The root's block is always kept: it is
 //what try_promote matches the opponent's reply against. Old blocks are
 //disjoint and each reachable node is visited once, so a single forward pass
 //relocates every kept block.
-fn relocate(mut old: Vec<Node>, root: usize) -> Tree {
+fn relocate(mut old: Vec<Node>, root: usize, min_visits: u32, max_nodes: usize) -> Tree {
     let mut arena = Vec::with_capacity(1024);
     arena.push(std::mem::replace(&mut old[root], Node::stub(None, 0.0)));
     let mut i = 0;
     while i < arena.len() {
-        if let Some((os, cnt)) = arena[i].children {
-            let keep = i == 0
-                || (arena[i].visits >= MIN_KEEP_VISITS
-                    && arena.len() + cnt <= REUSE_MAX_NODES);
-            if keep {
-                let ns = arena.len();
-                for j in 0..cnt {
-                    arena.push(std::mem::replace(&mut old[os + j], Node::stub(None, 0.0)));
-                }
-                arena[i].children = Some((ns, cnt));
-            } else {
-                arena[i].children = None;
+        let (os, cnt) = arena[i].children().unwrap_or((0, 0));
+        let keep = i == 0
+            || (arena[i].visits >= min_visits && arena.len() + cnt <= max_nodes);
+        if keep {
+            arena[i].first_child = arena.len() as u32;
+            for j in 0..cnt {
+                arena.push(std::mem::replace(&mut old[os + j], Node::stub(None, 0.0)));
             }
+        } else {
+            arena[i].child_count = 0;
+            arena[i].evaluated = false;
         }
         arena[i].state = None;
         i += 1;
@@ -135,7 +164,7 @@ fn relocate(mut old: Vec<Node>, root: usize) -> Tree {
 //reply, so a legal continuation always has a candidate; anything else (new
 //game, analysis jump) misses and the caller starts a fresh tree.
 fn try_promote(cache: TreeCache, board: &Board) -> Option<Tree> {
-    let (cs, cl) = cache.tree.arena[0].children?;
+    let (cs, cl) = cache.tree.arena[0].children()?;
     let mut found = None;
     for ci in 0..cl {
         let mv = cache.tree.arena[cs + ci].mv.unwrap();
@@ -146,7 +175,7 @@ fn try_promote(cache: TreeCache, board: &Board) -> Option<Tree> {
             break;
         }
     }
-    Some(relocate(cache.tree.arena, found?))
+    Some(relocate(cache.tree.arena, found?, MIN_KEEP_VISITS, REUSE_MAX_NODES))
 }
 
 fn terminal_value(t: Terminal) -> f64 {
@@ -156,41 +185,39 @@ fn terminal_value(t: Terminal) -> f64 {
     }
 }
 
-//Evaluate a leaf: attach child stubs with blended priors, return leaf value in
-//[-1,1] from the node's side-to-move perspective. Mirrors mcts._expand.
-fn expand(tree: &mut Tree, idx: usize, net: &Net) -> f64 {
-    let (value, moves, priors) = {
-        let state = tree.arena[idx].state.as_ref().unwrap();
-        let (value, x) = net.value_and_x(&state.acc, state.board.side_to_move());
-        let moves = uci::legal_moves(&state.board);
-        let priors = net.move_priors(&state.board, &moves, &x);
-        (value, moves, priors)
-    };
-    let start = tree.arena.len();
-    for (m, p) in moves.iter().zip(priors.iter()) {
-        tree.arena.push(Node::stub(Some(*m), *p));
-    }
-    tree.arena[idx].children = Some((start, moves.len()));
-    2.0 * value - 1.0
+//Attach child stubs with blended priors. Together with the leaf's value this is
+//mcts._expand, put off until the node is visited again.
+fn attach_children(tree: &mut Tree, idx: usize, state: &NodeState, net: &Net) {
+    let x = net.concat(&state.acc, state.board.side_to_move());
+    let moves = uci::legal_moves(&state.board);
+    let priors = net.move_priors(&state.board, &moves, &x);
+    tree.arena[idx].first_child = tree.arena.len() as u32;
+    tree.arena[idx].child_count = moves.len() as u8;
+    tree.arena.extend(moves.iter().zip(priors).map(|(&m, p)| Node::stub(Some(m), p)));
 }
 
-//One simulation from node `idx`, returning its value in [-1,1]. `seen` holds
-//the position hashes on the path from the root (plus game history).
-fn simulate(tree: &mut Tree, idx: usize, net: &Net, seen: &mut SeenSet) -> f64 {
+//One simulation from node `idx`, whose position is `state`, returning its value
+//in [-1,1] from the side to move's perspective. `seen` holds the position hashes
+//on the path from the root (plus game history).
+fn simulate(tree: &mut Tree, idx: usize, state: &NodeState, net: &Net, seen: &mut SeenSet) -> f64 {
     if let Some(t) = tree.arena[idx].terminal {
         return terminal_value(t);
     }
-    if tree.arena[idx].children.is_none() {
-        let term = uci::terminal_result(&tree.arena[idx].state.as_ref().unwrap().board);
-        if let Some(t) = term {
+    if !tree.arena[idx].evaluated {
+        if let Some(t) = uci::terminal_result(&state.board) {
             tree.arena[idx].terminal = Some(t);
             return terminal_value(t);
         }
-        return expand(tree, idx, net);
+        tree.arena[idx].evaluated = true;
+        let (value, _) = net.value_and_x(&state.acc, state.board.side_to_move());
+        return 2.0 * value - 1.0;
+    }
+    if tree.arena[idx].child_count == 0 {
+        attach_children(tree, idx, state, net);
     }
 
     //Select the child maximizing PUCT (first max on ties, strict >).
-    let (cs, cl) = tree.arena[idx].children.unwrap();
+    let (cs, cl) = tree.arena[idx].children().unwrap();
     let sqrt_visits = ((tree.arena[idx].visits + 1) as f64).sqrt();
     let fpu = (tree.arena[idx].q() - FPU_REDUCTION).max(-1.0);
     let mut best = cs;
@@ -205,32 +232,27 @@ fn simulate(tree: &mut Tree, idx: usize, net: &Net, seen: &mut SeenSet) -> f64 {
         }
     }
 
-    //Materialize the chosen child's board/accumulator on first visit.
-    if tree.arena[best].state.is_none() {
-        let mv = tree.arena[best].mv.unwrap();
-        let (child_board, child_acc) = {
-            let parent = tree.arena[idx].state.as_ref().unwrap();
-            let mut after = parent.board.clone();
-            after.play_unchecked(mv);
-            let acc = parent.acc.play(net, &parent.board, mv, &after);
-            (after, acc)
-        };
-        tree.arena[best].state = Some(Box::new(NodeState { board: child_board, acc: child_acc }));
-    }
-
-    let h = tree.arena[best].state.as_ref().unwrap().board.hash();
+    //Out of the arena for the recursion, which needs the arena mutably.
+    let child = tree.arena[best].state.take().unwrap_or_else(|| {
+        Box::new(state.child(net, tree.arena[best].mv.unwrap()))
+    });
+    let h = child.board.hash();
     let v_child = if seen.contains(&h) {
         0.0 //repetition on the path -> draw
     } else {
         seen.insert(h);
-        let v = simulate(tree, best, net, seen);
+        let v = simulate(tree, best, &child, net, seen);
         seen.remove(&h);
         v
     };
 
     let v = -v_child;
-    tree.arena[best].visits += 1;
-    tree.arena[best].value_sum += v;
+    let node = &mut tree.arena[best];
+    node.visits += 1;
+    node.value_sum += v;
+    if node.visits >= KEEP_STATE_VISITS {
+        node.state = Some(child);
+    }
     v
 }
 
@@ -247,33 +269,34 @@ pub(crate) fn repeated_positions(history: &[u64]) -> SeenSet {
     twice
 }
 
-//Build (or adopt) the root and run simulations until the cap or deadline.
-//Returns the tree (root at index 0, expanded after >=1 simulation) and the
-//number of simulations run in THIS call (a promoted root keeps old visits).
+//Build (or adopt) the root and run simulations until the cap or deadline,
+//pruning the tree whenever it reaches `max_nodes`. Returns the tree (root at index 0, with children after
+//>=2 simulations) and the number of simulations run in THIS call (a promoted
+//root keeps old visits).
 fn run(
     net: &Net, board: &Board, history: &[u64], deadline: Option<Instant>, cap: u64,
-    promoted: Option<Tree>,
+    max_nodes: usize, promoted: Option<Tree>,
 ) -> (Tree, u64) {
     let mut tree = promoted.unwrap_or_else(|| {
         let mut t = Tree { arena: Vec::with_capacity(1024) };
         t.arena.push(Node::stub(None, 1.0));
         t
     });
-    if tree.arena[0].state.is_none() {
-        let acc = Accumulator::from_board(net, board);
-        tree.arena[0].state = Some(Box::new(NodeState { board: board.clone(), acc }));
-    }
+    let root = NodeState { board: board.clone(), acc: Accumulator::from_board(net, board) };
 
     let mut seen = repeated_positions(history);
     seen.insert(board.hash());
 
     let mut sims: u64 = 0;
     loop {
-        simulate(&mut tree, 0, net, &mut seen);
+        simulate(&mut tree, 0, &root, net, &mut seen);
         tree.arena[0].visits += 1; //the root's own visit (see bestMove in mcts.py)
         sims += 1;
         if sims >= cap {
             break;
+        }
+        if tree.arena.len() >= max_nodes {
+            tree = relocate(tree.arena, 0, PRUNE_KEEP_VISITS, max_nodes / 2);
         }
         if let Some(d) = deadline {
             if Instant::now() >= d {
@@ -318,9 +341,9 @@ pub fn search(
     }
 
     let cap = max_sims.unwrap_or(u64::MAX);
-    let (tree, sims) = run(net, &board, history, deadline_for(movetime_s), cap, promoted);
+    let (tree, sims) = run(net, &board, history, deadline_for(movetime_s), cap, MAX_NODES, promoted);
 
-    let (cs, cl) = match tree.arena[0].children {
+    let (cs, cl) = match tree.arena[0].children() {
         Some(c) => c,
         None => return Ok(SearchResult { best_uci: uci::to_uci(&board, moves[0]), sims }),
     };
@@ -340,7 +363,7 @@ pub fn search(
     if reuse {
         //Cache only the played child's subtree (stripped, truncated) — the
         //rest of the tree is dead the moment we commit to this move.
-        let t = relocate(tree.arena, best);
+        let t = relocate(tree.arena, best, MIN_KEEP_VISITS, REUSE_MAX_NODES);
         let mut after = board.clone();
         after.play_unchecked(mv);
         *cache = Some(TreeCache { tree: t, board: after });
@@ -348,14 +371,28 @@ pub fn search(
     Ok(SearchResult { best_uci, sims })
 }
 
-//Root children (uci, visits, value_sum) after exactly `sims` simulations, for
-//the repetition test.
+//(simulations, nodes, stored states) of a cold search, for the memory tests.
+pub fn tree_size(
+    net: &Net, fen: &str, sims: u64, max_nodes: usize,
+) -> Result<(u64, usize, usize), String> {
+    let board = Board::from_fen(fen, false).map_err(|e| format!("bad fen: {:?}", e))?;
+    let (tree, sims) = run(net, &board, &[], None, sims, max_nodes, None);
+    let states = tree.arena.iter().filter(|n| n.state.is_some()).count();
+    Ok((sims, tree.arena.len(), states))
+}
+
+//Root children (uci, visits, value_sum) after `sims` simulations, for the tests
+//and the benchmark's signature. None at all means the position is terminal.
 pub fn root_child_stats(
-    net: &Net, fen: &str, history: &[u64], sims: u64,
+    net: &Net, fen: &str, history: &[u64], sims: u64, max_nodes: usize,
 ) -> Result<Vec<(String, u32, f64)>, String> {
     let board = Board::from_fen(fen, false).map_err(|e| format!("bad fen: {:?}", e))?;
-    let (tree, _) = run(net, &board, history, None, sims, None);
-    let (cs, cl) = match tree.arena[0].children {
+    let (mut tree, _) = run(net, &board, history, None, sims, max_nodes, None);
+    if tree.arena[0].evaluated && tree.arena[0].child_count == 0 {
+        let acc = Accumulator::from_board(net, &board);
+        attach_children(&mut tree, 0, &NodeState { board: board.clone(), acc }, net);
+    }
+    let (cs, cl) = match tree.arena[0].children() {
         Some(c) => c,
         None => return Ok(vec![]),
     };
