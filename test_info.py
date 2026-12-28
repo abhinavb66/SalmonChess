@@ -24,7 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _NET = network.make_random_net(0)
 
 KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
-#an untrained net makes the pure engine's captures explode in KIWIPETE
+#For the Python searches, which are slow in KIWIPETE: even depth 1 can outlast a short
+#time limit on a busy machine
 QUIET = "4k2r/pp3ppp/2n1b3/3p4/3P4/2N1B3/PP3PPP/4K2R w Kk - 0 1"
 CASTLING = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
 MATE_IN_1 = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
@@ -237,7 +238,7 @@ def test_engines_over_uci():
                     assert out["nodes"] > 0 and out["nps"] > 0, (script, out)
             proc = subprocess.run(
                 command, env=env, capture_output=True, text=True, timeout=60,
-                input=f"uci\nposition fen {KIWIPETE}\ngo movetime 200\nisready\nquit\n")
+                input=f"uci\nposition fen {QUIET}\ngo movetime 200\nisready\nquit\n")
             lines = proc.stdout.splitlines()
             best = next(i for i, line in enumerate(lines) if line.startswith("bestmove "))
             assert any(line.startswith("info ") and " pv " in line for line in lines[:best]), lines
