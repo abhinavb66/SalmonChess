@@ -3,13 +3,8 @@
 
 import common
 
-try:
-    import salmon_nnue_rs
-except ImportError:
-    salmon_nnue_rs = None
-
-#A wheel built before the port, or before it could report, is treated as not built.
-AVAILABLE = hasattr(salmon_nnue_rs, "REPORTS")
+salmon_nnue_rs = common.rust_extension()
+AVAILABLE = salmon_nnue_rs is not None
 
 nodes = 0                       #positions visited by the last search (bench parity)
 

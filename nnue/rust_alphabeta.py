@@ -5,9 +5,7 @@
 import common
 from nnue import rust_engine
 
-#A wheel built before the port has no search_ab; treat it as not built.
-AVAILABLE = rust_engine.AVAILABLE and hasattr(
-    rust_engine.salmon_nnue_rs.RustEngine, "search_ab")
+AVAILABLE = rust_engine.AVAILABLE
 
 nodes = 0                       #positions visited by the last search (bench parity)
 

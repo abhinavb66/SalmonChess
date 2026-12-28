@@ -81,8 +81,7 @@ class UCIClient:
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,     #stderr goes to the terminal
             text=True,
             bufsize=1,
         )

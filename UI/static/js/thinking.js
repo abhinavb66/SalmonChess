@@ -5,7 +5,7 @@ import {esc} from "./play.js";
 const short = (n) => n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0) + "k" : (n / 1e6).toFixed(1) + "M";
 const LINE_PLIES = 8; //beyond this a line is mostly guesswork
 const percent = (p) => (p < 1 ? "<1" : Math.round(p)) + "%";
-const pawns = (cp) => (cp > 0 ? "+" : "") + (cp / 100).toFixed(1);
+const pawns = (cp) => Math.abs(cp) < 5 ? "0.0" : (cp > 0 ? "+" : "") + (cp / 100).toFixed(1);
 const scoreText = (s) => !s ? "" : "mate" in s ? (s.mate > 0 ? "mate in " : "mated in ") + Math.abs(s.mate) : pawns(s.cp);
 
 //scores are from the bot's own side
@@ -52,7 +52,7 @@ function rows(t) {
 
 function stats(t) {
   if (t.kind === "tree") return [`${short(t.nodes)} positions tried`, t.nps ? `${short(t.nps)} a second` : ""];
-  if (t.kind === "depth") return [`Looking ${t.depth} moves ahead`, `${short(t.nodes)} positions`, t.nps ? `${short(t.nps)} a second` : ""];
+  if (t.kind === "depth") return [`Looking ${t.depth} half-moves ahead`, `${short(t.nodes)} positions`, t.nps ? `${short(t.nps)} a second` : ""];
   return [];
 }
 

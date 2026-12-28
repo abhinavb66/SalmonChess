@@ -4,6 +4,7 @@
 #this module.
 
 import collections
+import functools
 import math
 import sys
 import time
@@ -79,6 +80,22 @@ def terminal_result(board):
 def repeated_positions(history):
     counts = collections.Counter(history or ())
     return {h for h, n in counts.items() if n >= 2}
+
+
+#The compiled searches (rust/), or None if they are not built. A build from
+#before they could report counts as not built, but not silently: the Python
+#searches are much weaker.
+@functools.cache
+def rust_extension():
+    try:
+        import salmon_nnue_rs
+    except ImportError:
+        return None
+    if not hasattr(salmon_nnue_rs, "REPORTS"):
+        print("The Rust searches are out of date, so the slower Python ones will be used. "
+              "To update them: pip install ./rust", file=sys.stderr)
+        return None
+    return salmon_nnue_rs
 
 
 #An alpha-beta score as UCI writes it, from the side to move's view.

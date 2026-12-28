@@ -408,9 +408,10 @@ def test_client_delivers_info_as_it_arrives():
 
 #A fake that reports like an engine, and notes what /api/thinking says meanwhile
 class ThinkingClient(FakeUCIClient):
-    reports, during = [], []
+    reports, during, late = [], [], None
 
     def bestmove(self, board, movetime_ms=1000, on_info=None):
+        ThinkingClient.late = on_info
         ThinkingClient.during.append(server.app.test_client().get("/api/thinking").get_json())
         for report in ThinkingClient.reports:
             on_info(uci_client.parse_info(report))
@@ -430,6 +431,8 @@ def test_thinking_is_shown_live_in_san_and_kept_after_the_move():
                                   "info depth 2 score cp -25 nodes 90 nps 2000 time 45 pv g1f3 e7e5 f3e5"]
         c.post("/api/engine_move")
         t = c.get("/api/thinking").get_json()
+        ThinkingClient.late(uci_client.parse_info("info depth 3 pv a2a3"))
+        assert c.get("/api/thinking").get_json() == t, "a report after the move changed the card"
     finally:
         server.UCIClient = FakeUCIClient
     start, first, second = ThinkingClient.during

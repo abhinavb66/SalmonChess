@@ -1,7 +1,6 @@
 #Adapter to the Rust engine extension (salmon_nnue_rs), when it is built. Keeps
 #the same bestMove contract as nnue/mcts.py so common.run_uci_loop can drive
-#either backend. Imports guard so the engine stays pure-Python without the
-#extension.
+#either backend.
 
 import math
 import os
@@ -10,12 +9,8 @@ import numpy as np
 
 import common
 
-try:
-    import salmon_nnue_rs
-    #a wheel built before the searches could report is treated as not built
-    AVAILABLE = hasattr(salmon_nnue_rs, "REPORTS")
-except ImportError:
-    AVAILABLE = False
+salmon_nnue_rs = common.rust_extension()
+AVAILABLE = salmon_nnue_rs is not None
 
 SIMS_PER_DEPTH = 800            #matches nnue.mcts: "go depth N" -> N*800 sims
 nodes = 0                       #simulations of the last search (bench parity)

@@ -7,6 +7,7 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 
 import chess
 import chess.engine
@@ -23,6 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _NET = network.make_random_net(0)
 
 KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+#an untrained net makes the pure engine's captures explode in KIWIPETE
+QUIET = "4k2r/pp3ppp/2n1b3/3p4/3P4/2N1B3/PP3PPP/4K2R w Kk - 0 1"
 CASTLING = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
 MATE_IN_1 = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
 MATE_IN_2 = "7k/8/5K2/8/8/8/8/6R1 w - - 0 1"
@@ -95,7 +98,7 @@ def test_reporter_lines():
 
 def test_alphabeta_reports_each_depth_without_changing_the_search():
     for name, search, nodes in alphabeta_searches():
-        for fen in (KIWIPETE, CASTLING):
+        for fen in (QUIET, CASTLING):
             board = cc.Board.from_fen(fen)
             plain = search(board, depth=3), nodes()
             got, info = collect()
@@ -106,6 +109,32 @@ def test_alphabeta_reports_each_depth_without_changing_the_search():
             for r in got:
                 assert_legal_line(fen, r["pv"])
                 assert r["score"].split()[0] in ("cp", "mate")
+
+
+#The line follows the table only through moves that were shown to be good and are
+#legal, and never round in circles.
+def test_the_expected_line_stops_where_the_table_does():
+    start = cc.Board()
+    moves = [common.from_uci(start, "e2e4")]
+    table, board = {}, cc.Board()
+    for u in ("e2e4", "e7e5", "g1f3"):
+        move = common.from_uci(board, u)
+        table[board.hash()] = (1, 0, minimax._EXACT, move)
+        board.play(move)
+    line = lambda length=9: minimax.principal_variation(start, moves[0], table, length)
+    assert line() == ["e2e4", "e7e5", "g1f3"] and line(2) == ["e2e4", "e7e5"]
+    after_e4 = cc.Board()
+    after_e4.play(moves[0])
+    reply = table[after_e4.hash()][3]
+    for entry, expected in (((1, 0, minimax._LOWER, reply), 3), ((1, 0, minimax._UPPER, reply), 1),
+                            ((1, 0, minimax._EXACT, None), 1), ((1, 0, minimax._EXACT, moves[0]), 1)):
+        table[after_e4.hash()] = entry
+        assert len(line()) == expected, (entry[2], line())
+    table, board = {}, cc.Board()
+    for u in ("g1f3", "g8f6", "f3g1", "f6g8"):
+        table[board.hash()] = (1, 0, minimax._EXACT, common.from_uci(board, u))
+        board.play(table[board.hash()][3])
+    assert len(minimax.principal_variation(start, table[start.hash()][3], table, 9)) == 4
 
 
 def test_forced_mates_are_reported_as_mate():
@@ -125,7 +154,7 @@ def test_python_and_rust_report_the_same_alphabeta_search():
     for kind in ("salmon", "pure"):
         if f"{kind} rust" not in by_name:
             continue
-        for fen in (KIWIPETE, CASTLING, MATE_IN_2):
+        for fen in (QUIET, CASTLING, MATE_IN_2):
             seen = []
             for language in ("python", "rust"):
                 got, info = collect()
@@ -170,7 +199,7 @@ def test_a_failing_report_does_not_lose_the_move():
     def broken(**report):
         raise RuntimeError("boom")
 
-    board = cc.Board.from_fen(KIWIPETE)
+    board = cc.Board.from_fen(QUIET)
     for name, search, _ in alphabeta_searches():
         assert search(board, depth=3, info=broken) == search(board, depth=3), name
     for name, search, _ in mcts_searches():
@@ -201,18 +230,32 @@ def test_engines_over_uci():
             env = {**os.environ, **extra}
             with chess.engine.SimpleEngine.popen_uci(command, env=env) as engine:
                 board = chess.Board(CASTLING)
-                out = engine.analyse(board, chess.engine.Limit(time=0.5))
+                out = engine.analyse(board, chess.engine.Limit(time=0.2))
                 assert out["pv"][0] in board.legal_moves, (script, extra, out)
                 if script != "SalmonPolicy.py":
                     assert isinstance(out["score"], chess.engine.PovScore), (script, out)
                     assert out["nodes"] > 0 and out["nps"] > 0, (script, out)
             proc = subprocess.run(
                 command, env=env, capture_output=True, text=True, timeout=60,
-                input=f"uci\nposition fen {KIWIPETE}\ngo movetime 300\nisready\nquit\n")
+                input=f"uci\nposition fen {KIWIPETE}\ngo movetime 200\nisready\nquit\n")
             lines = proc.stdout.splitlines()
             best = next(i for i, line in enumerate(lines) if line.startswith("bestmove "))
             assert any(line.startswith("info ") and " pv " in line for line in lines[:best]), lines
             assert lines[best + 1:] == ["readyok"], (script, extra, lines[best:])
+
+
+#An extension built before the searches could report still imports. Falling back
+#to Python without a word would leave the engines much weaker for no visible reason.
+def test_an_outdated_extension_is_not_used_silently():
+    with tempfile.TemporaryDirectory() as old:
+        with open(os.path.join(old, "salmon_nnue_rs.py"), "w") as f:
+            f.write("def search_classic(*args): raise AssertionError\nclass RustEngine: pass\n")
+        code = ("import rust_minimax as a; from nnue import rust_engine as b, rust_alphabeta as c; "
+                "print(a.AVAILABLE, b.AVAILABLE, c.AVAILABLE)")
+        run = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True,
+                             env={**os.environ, "PYTHONPATH": old}, timeout=60)
+    assert run.stdout.split() == ["False"] * 3, run
+    assert run.stderr.count("out of date") == 1, run.stderr
 
 
 if __name__ == "__main__":
