@@ -132,7 +132,8 @@ def _tt_load_score(score, ply):
 
 #Quiescence search: resolve captures/promotions until the position is quiet
 #before evaluating, avoiding the horizon effect. Fail-soft, like negamax.
-def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
+#ev is eval.state(board), carried down the tree; None computes it here.
+def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True, ev=None):
     global nodes
     if deadline is not None and _time.monotonic() >= deadline:
         raise _Timeout()
@@ -141,6 +142,8 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
     term = _evaluate_terminal(board, ply)
     if term is not None:
         return term
+    if ev is None:
+        ev = eval.state(board)
 
     #In check there is no safe "do nothing" option, so search every evasion.
     if len(board.checkers()) > 0:
@@ -148,7 +151,8 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
         for move in _ordered_moves(board):
             child = copy.copy(board)
             child.play(move)
-            score = -quiescence(child, -beta, -alpha, ply + 1, deadline, delta)
+            score = -quiescence(child, -beta, -alpha, ply + 1, deadline, delta,
+                                eval.update(ev, board, move))
             if score > best:
                 best = score
                 if best > alpha:
@@ -157,7 +161,7 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
                 break
         return best
 
-    stand_pat = _sign(board) * eval.eval_board(board)
+    stand_pat = _sign(board) * eval.score(ev)
     best = stand_pat
     if best > alpha:
         alpha = best
@@ -171,7 +175,8 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
                 continue
         child = copy.copy(board)
         child.play(move)
-        score = -quiescence(child, -beta, -alpha, ply + 1, deadline, delta)
+        score = -quiescence(child, -beta, -alpha, ply + 1, deadline, delta,
+                            eval.update(ev, board, move))
         if score > best:
             best = score
             if best > alpha:
@@ -181,11 +186,23 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True):
     return best
 
 
+#Principal variation search: once one move has been searched, the others only
+#need to prove they cannot beat alpha, which a null window does cheaply. One that
+#does beat it is searched again with the full window for its exact score.
+def _pvs(child, depth, alpha, beta, first, ply, deadline, delta, use_tt, seen, ev):
+    if not first:
+        score = -negamax(child, depth, -alpha - 1, -alpha, ply, deadline, delta, use_tt, seen, ev)
+        if not alpha < score < beta:
+            return score
+    return -negamax(child, depth, -beta, -alpha, ply, deadline, delta, use_tt, seen, ev)
+
+
 #Fail-soft alpha-beta negamax with a transposition table. With a full window at
 #the root and delta=False, the returned value equals the true minimax value.
 #use_tt=False disables the table; seen holds position hashes on the path from the
 #root (plus game history) for draw-by-repetition detection.
-def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=True, seen=None):
+def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=True, seen=None,
+            ev=None):
     global nodes
     if deadline is not None and _time.monotonic() >= deadline:
         raise _Timeout()
@@ -200,7 +217,7 @@ def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=
     if term is not None:
         return term
     if depth == 0:
-        return quiescence(board, alpha, beta, ply, deadline, delta)
+        return quiescence(board, alpha, beta, ply, deadline, delta, ev)
 
     alpha_orig = alpha
     tt_move = None
@@ -217,6 +234,8 @@ def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=
                 if e_flag == _UPPER and val <= alpha:
                     return val
 
+    if ev is None:
+        ev = eval.state(board)
     best = -INF
     best_move = None
     seen.add(h)
@@ -224,8 +243,8 @@ def negamax(board, depth, alpha, beta, ply=0, deadline=None, delta=True, use_tt=
         for move in _ordered_moves(board, tt_move, ply):
             child = copy.copy(board)
             child.play(move)
-            score = -negamax(child, depth - 1, -beta, -alpha, ply + 1, deadline,
-                             delta, use_tt, seen)
+            score = _pvs(child, depth - 1, alpha, beta, best_move is None, ply + 1,
+                         deadline, delta, use_tt, seen, eval.update(ev, board, move))
             if score > best:
                 best = score
                 best_move = move
@@ -260,14 +279,17 @@ def search_root(board, depth, deadline=None, pv_move=None, seen=None):
     moves = _ordered_moves(board, pv_move, 0)
     best_move = moves[0]
     best_score = -INF
+    first = True
     h = board.hash()
+    ev = eval.state(board)
     seen.add(h)
     try:
         for move in moves:
             child = copy.copy(board)
             child.play(move)
-            score = -negamax(child, depth - 1, -beta, -alpha, 1, deadline,
-                             True, True, seen)
+            score = _pvs(child, depth - 1, alpha, beta, first, 1, deadline,
+                         True, True, seen, eval.update(ev, board, move))
+            first = False
             if score > best_score:
                 best_score = score
                 best_move = move

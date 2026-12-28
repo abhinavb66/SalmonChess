@@ -20,6 +20,10 @@ def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
 
+def test_salmon_book_and_tablebase_touch_only_it():
+    for p in ("book.py", "tablebase.py", "books/salmon_book.bin"):
+        assert matrix.engines_touched([p]) == ["salmon"], p
+
 def test_salmon_nnue_pure_own_files_touch_only_it():
     assert matrix.engines_touched(["SalmonNNUEPure.py"]) == ["pure"]
     assert matrix.engines_touched(["nnue/alphabeta.py"]) == ["pure"]

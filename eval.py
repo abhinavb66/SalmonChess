@@ -171,3 +171,66 @@ def eval_board(board):
         for sq in board.colored_pieces(cc.Color.Black, piece):
             total -= val + bt[int(sq)]
     return total
+
+#Incremental evaluation for the search: the state is (middlegame sum, endgame
+#sum, non-pawn material), so the table switch is only a choice between sums.
+
+_PSQ = {color: {piece: tuple([sign * (pieceVals[piece] + v) for v in tables[piece]]
+                             for tables in (mid, end))
+                for piece in cc.Piece.ALL}
+        for color, sign, mid, end in ((cc.Color.White, 1, wTable, wEndTable),
+                                      (cc.Color.Black, -1, bTable, bEndTable))}
+_PHASE = {piece: pieceVals[piece] if piece in _NONPAWN else 0 for piece in cc.Piece.ALL}
+
+def state(board):
+    mg = eg = 0
+    for color, tables in _PSQ.items():
+        for piece, (mid, end) in tables.items():
+            for sq in board.colored_pieces(color, piece):
+                mg += mid[int(sq)]
+                eg += end[int(sq)]
+    return mg, eg, nonpawn_material(board)
+
+#The state after move, where board is the position before it is played.
+def update(state, board, move):
+    mg, eg, material = state
+    fs, ts = int(move.from_square), int(move.to_square)
+    stm = board.side_to_move()
+    piece = board.piece_on(move.from_square)
+    victim = board.piece_on(move.to_square)
+    own = _PSQ[stm]
+
+    #cozy castles by moving the king onto its own rook
+    if victim is not None and board.color_on(move.to_square) == stm:
+        rank, short = fs - fs % 8, ts > fs
+        for mover, old, new in ((cc.Piece.King, fs, rank + (6 if short else 2)),
+                                (cc.Piece.Rook, ts, rank + (5 if short else 3))):
+            mid, end = own[mover]
+            mg += mid[new] - mid[old]
+            eg += end[new] - end[old]
+        return mg, eg, material
+
+    placed = piece
+    if move.promotion is not None:
+        placed = move.promotion
+        material += _PHASE[placed]
+    mid, end = own[piece]
+    new_mid, new_end = own[placed]
+    mg += new_mid[ts] - mid[fs]
+    eg += new_end[ts] - end[fs]
+
+    square = ts
+    if victim is None and piece == cc.Piece.Pawn and fs % 8 != ts % 8:     #en passant
+        victim = cc.Piece.Pawn
+        square = ts - 8 if stm == cc.Color.White else ts + 8
+    if victim is not None:
+        mid, end = _PSQ[cc.Color.Black if stm == cc.Color.White else cc.Color.White][victim]
+        mg -= mid[square]
+        eg -= end[square]
+        material -= _PHASE[victim]
+    return mg, eg, material
+
+#eval_board's result, read from a state.
+def score(state):
+    mg, eg, material = state
+    return eg if material <= 1300 else mg
