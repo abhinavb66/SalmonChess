@@ -1,2 +1,88 @@
 # SalmonChess
-A basic chessbot
+
+A hobby chess project: a few chess engines written in Python and Rust, and a
+local web page where you can play against them.
+
+![Playing White against Salmon in the web UI](docs/images/play.png)
+
+## Play
+
+You need Python 3.11, 3.12 or 3.13 (not 3.14 yet: installing the
+`cozy-chess-py` dependency fails there). Clone this repository, then from its
+folder:
+
+```
+python3 -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python UI/server.py
+```
+
+Open <http://127.0.0.1:5000>, pick an engine and your colour, and play. You can
+also watch two engines play each other. The page loads its board and icons from
+public CDNs, so it needs an internet connection.
+
+## Make the engines much stronger (optional)
+
+The search code also exists in Rust. Install a
+[Rust toolchain](https://rustup.rs), then, in the same virtual environment:
+
+```
+pip install ./rust
+```
+
+Restart the web UI and the engines use it automatically. Without it they fall
+back to Python and play considerably weaker. Run the command again after pulling
+changes to `rust/`.
+
+## The engines
+
+| Engine | How it picks a move | Rating with Rust |
+|---|---|---|
+| [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2540 |
+| [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2520 |
+| [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2490 |
+| [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | not measured |
+
+Each rating is roughly ±60 to 90, so **the top three are too close to rank**.
+They were measured in CI at 1 second a move against Stockfish limited to
+UCI_Elo 2300 and 2500 (Stockfish had 0.3 seconds a move). They are not human or
+online ratings, and they shift with the opponents used. The ratings shown inside
+the web UI (as in the screenshot) are older figures.
+
+Without Rust, Salmon measured about 2300 on the same scale. There are no
+comparable figures for the other engines in Python.
+
+All of them speak [UCI](https://en.wikipedia.org/wiki/Universal_Chess_Interface),
+so they also work in chess programs that accept UCI engines: run the engine
+script with the Python from your virtual environment.
+
+Salmon can also use an opening book and Syzygy endgame tables. Both are off by
+default. Set them before starting the engine or the web UI:
+
+```
+export SALMON_BOOK=books/salmon_book.bin    # included in the repository
+export SALMON_SYZYGY=/path/to/syzygy        # tables you download yourself
+```
+
+## Run the tests
+
+In bash or zsh, with the virtual environment active:
+
+```
+for t in test_*.py; do python "$t" || echo "FAILED: $t"; done
+```
+
+This takes a few minutes. Any failure is listed with `FAILED:`. Some checks skip
+themselves when an optional piece is missing, such as the Rust extension or
+PyTorch.
+
+## How it works
+
+- [`minimax.py`](minimax.py) and [`eval.py`](eval.py): the classical search and
+  evaluation
+- [`nnue/`](nnue): the network, both network-based searches, and training
+- [`rust/`](rust): the Rust versions of the searches
+- [`nets/README.md`](nets/README.md): the trained networks and their history
+- [`ci/`](ci): how pull requests are checked for strength and speed
+- [`CLAUDE.md`](CLAUDE.md): detailed developer notes
