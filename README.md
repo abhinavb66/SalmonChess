@@ -42,13 +42,14 @@ changes to `rust/`.
 | [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2540 |
 | [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2520 |
 | [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2490 |
-| [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | not measured |
+| [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | about 880 (rough) |
 
-Each rating is roughly ±60 to 90, so **the top three are too close to rank**.
-They were measured in CI at 1 second a move against Stockfish limited to
+The top three ratings are each roughly ±60 to 90, so **they are too close to
+rank**. They were measured in CI at 1 second a move against Stockfish limited to
 UCI_Elo 2300 and 2500 (Stockfish had 0.3 seconds a move). They are not human or
 online ratings, and they shift with the opponents used. The ratings shown inside
-the web UI (as in the screenshot) are older figures.
+the web UI (as in the screenshot) are older figures. SalmonPolicy's is only a
+rough estimate, from 200 games against Stockfish's weakest setting (1320).
 
 Without Rust, Salmon measured about 2300 on the same scale. There are no
 comparable figures for the other engines in Python.
