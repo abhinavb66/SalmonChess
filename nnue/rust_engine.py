@@ -1,7 +1,6 @@
 #Adapter to the Rust engine extension (salmon_nnue_rs), when it is built. Keeps
 #the same bestMove contract as nnue/mcts.py so common.run_uci_loop can drive
-#either backend. Imports guard so the engine stays pure-Python without the
-#extension.
+#either backend.
 
 import math
 import os
@@ -10,11 +9,8 @@ import numpy as np
 
 import common
 
-try:
-    import salmon_nnue_rs
-    AVAILABLE = True
-except ImportError:
-    AVAILABLE = False
+salmon_nnue_rs = common.rust_extension()
+AVAILABLE = salmon_nnue_rs is not None
 
 SIMS_PER_DEPTH = 800            #matches nnue.mcts: "go depth N" -> N*800 sims
 nodes = 0                       #simulations of the last search (bench parity)
@@ -40,15 +36,28 @@ def make_engine(net, quant=None, tree_reuse=None):
         b(net.v_w), float(net.v_b), b(net.p_w), b(net.p_b), quant, tree_reuse)
 
 
+#What the Rust tree search calls with how it stands, as nnue.mcts._report does
+def _tree_report(info):
+    if info is None:
+        return None
+
+    def report(sims, pv, candidates):
+        shares = [(move, percent, "mate 1" if mates else common.value_score(q))
+                  for move, percent, q, mates in candidates]
+        info(depth=len(pv), score=shares[0][2], nodes=sims, pv=pv, shares=shares)
+
+    return report
+
+
 #Same call shape as nnue.mcts.bestMove; engine is a RustEngine from make_engine.
 def bestMove(board, depth=0, time=common.default_movetime, history=None,
-             engine=None, max_sims=None):
+             engine=None, max_sims=None, info=None):
     global nodes
     if engine is None:
         raise ValueError("rust_engine.bestMove requires engine=")
     if max_sims is None and depth and time == math.inf:
         max_sims = depth * SIMS_PER_DEPTH
     hist = [int(h) for h in history] if history else []
-    move, sims = engine.search(board.fen(), hist, float(time), max_sims)
+    move, sims = engine.search(board.fen(), hist, float(time), max_sims, _tree_report(info))
     nodes = sims
     return move

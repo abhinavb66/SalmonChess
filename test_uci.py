@@ -128,8 +128,10 @@ def test_ui_client_move_list():
         eng._send = lambda line: (sent.append(line), send(line))
         try:
             for game in (board, queenside):
-                move = eng.bestmove(game, movetime_ms=100)
+                got = []
+                move = eng.bestmove(game, movetime_ms=100, on_info=got.append)
                 assert chess.Move.from_uci(move) in game.legal_moves, (script, move)
+                assert any(i.get("pv", [None])[0] == move for i in got), (script, move, got)
             assert [l.split()[1] for l in sent if l.startswith("position")] == ["startpos", "fen"]
             assert all(" moves " in l for l in sent if l.startswith("position"))
         finally:

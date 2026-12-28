@@ -30,6 +30,8 @@ SIMS_PER_DEPTH = 800            #"go depth N" maps to N*SIMS_PER_DEPTH simulatio
 PRIOR_MODE = "blend"
 BLEND_POLICY_WEIGHT = 0.75
 
+REPORT_SECONDS = 0.2            #at most this often, and once when done
+
 nodes = 0                       #simulations run in the current search
 
 
@@ -137,13 +139,39 @@ def _simulate(node, net, seen):
     return v                            #parent (or, for the root, in bestMove)
 
 
+def _rank(node):
+    return node.visits, node.q()
+
+
+#Tell info the most visited root moves, their shares of the visits, and the
+#line of most visited replies. It only reads the tree. A move that was found to
+#mate at once is the only mate a tree search can vouch for.
+def _report(info, root, sims):
+    ranked = sorted(root.children, key=_rank, reverse=True)
+    total = sum(c.visits for c in ranked)
+    if not total:
+        return
+    shares = [(common.to_uci(root.board, c.move), 100 * c.visits / total,
+               "mate 1" if c.terminal == "loss" else common.value_score(c.q()))
+              for c in ranked[:5] if c.visits]
+    pv, node = [], root
+    while node.children:
+        best = max(node.children, key=_rank)
+        if not best.visits:
+            break
+        pv.append(common.to_uci(node.board, best.move))
+        node = best
+    info(depth=len(pv), score=shares[0][2], nodes=sims, pv=pv, shares=shares)
+
+
 #Find the best move by MCTS within the time budget. Same call shape as
 #minimax.bestMove so common.run_uci_loop can drive either engine. depth caps
 #the simulation count (depth * SIMS_PER_DEPTH); time is the budget in seconds
 #(math.inf for a pure sims-capped search); history is the list of position
-#hashes preceding board, for repetition detection.
+#hashes preceding board, for repetition detection; info is told how the search
+#stands (see common.Reporter).
 def bestMove(board, depth=0, time=default_movetime, history=None, net=None,
-             max_sims=None):
+             max_sims=None, info=None):
     global nodes
     nodes = 0
     if net is None:
@@ -165,12 +193,24 @@ def bestMove(board, depth=0, time=default_movetime, history=None, net=None,
     seen = common.repeated_positions(history)
     seen.add(board.hash())
 
+    next_report = _time.monotonic() + REPORT_SECONDS
     while nodes < max_sims:
         _simulate(root, net, seen)
         root.visits += 1                #the root's own visit (interior/leaf nodes
         nodes += 1                      #are counted by their parent in _simulate)
+        if info is not None and nodes % 16 == 0 and _time.monotonic() >= next_report:
+            try:
+                _report(info, root, nodes)
+            except Exception:
+                info = None             #reporting must never cost the move
+            next_report = _time.monotonic() + REPORT_SECONDS
         if deadline is not None and _time.monotonic() >= deadline:
             break
 
-    best = max(root.children, key=lambda c: (c.visits, c.q()))
+    if info is not None:
+        try:
+            _report(info, root, nodes)
+        except Exception:
+            pass
+    best = max(root.children, key=_rank)
     return common.to_uci(board, best.move)

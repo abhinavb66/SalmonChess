@@ -1,5 +1,6 @@
 """Flask server for the SalmonChess local web UI."""
 
+import itertools
 import json
 import os
 import sys
@@ -78,6 +79,84 @@ def _movetime_ms(value):
         return None
     #out of range is clamped rather than rejected, as the dialog does
     return int(min(MOVETIME_MAX_MS, max(MOVETIME_MIN_MS, value)))
+
+
+#What the engine to move is thinking, or thought last. It has its own lock
+#because it is read while /api/engine_move holds _lock.
+_thinking_lock = threading.Lock()
+_thinking = None
+_search_ids = itertools.count(1)
+
+
+def _start_thinking(board):
+    global _thinking
+    white = board.turn == chess.WHITE
+    with _thinking_lock:
+        _thinking = {
+            "id": next(_search_ids), "fen": board.fen(), "ply": len(state["history"]),
+            "move_number": board.fullmove_number, "color": "w" if white else "b",
+            "engine_id": state["engine_white_id" if white else "engine_black_id"],
+            "active": True, "move": None, "info": {}, "trail": [],
+        }
+        return _thinking
+
+
+def _hear(search, update):
+    with _thinking_lock:
+        if not search["active"]:
+            return
+        info = search["info"]
+        info.update(update)
+        #an alpha-beta names one best move a depth: keep its changes of mind
+        if "depth" in update and update.get("pv"):
+            trail, move = search["trail"], update["pv"][0]
+            if not trail or trail[-1]["uci"] != move:
+                trail.append({"uci": move})
+            trail[-1].update(depth=update["depth"], score=update.get("score"))
+
+
+def _clear_thinking():
+    global _thinking
+    with _thinking_lock:
+        _thinking = None
+
+
+#Standard notation for a line from board, up to its first illegal move
+def _san_line(board, line):
+    board, out = board.copy(stack=False), []
+    for uci in line:
+        try:
+            move = board.parse_uci(uci)
+        except ValueError:
+            break
+        out.append(board.san(move))
+        board.push(move)
+    return out
+
+
+def _thinking_payload():
+    with _thinking_lock:
+        if _thinking is None:
+            return None
+        search = {**_thinking, "info": dict(_thinking["info"]),
+                  "trail": [dict(t) for t in _thinking["trail"]]}
+    board = chess.Board(search.pop("fen"))
+    info, trail = search.pop("info"), search.pop("trail")
+    san = lambda uci: (_san_line(board, [uci]) or [None])[0]
+    shares = info.get("shares")
+    if shares:
+        kind = "tree" if shares[0][2] else "policy"
+        candidates = [{"san": san(m), "share": p, "score": s} for m, p, s in shares]
+    else:
+        kind = "depth" if "depth" in info else None
+        candidates = [{"san": san(t["uci"]), "depth": t["depth"], "score": t["score"]}
+                      for t in reversed(trail)]
+    search.update(
+        kind=kind, candidates=[c for c in candidates if c["san"]],
+        pv=_san_line(board, info.get("pv", [])), only_move=board.legal_moves.count() == 1,
+        move=search["move"] and san(search["move"]),
+        **{k: info.get(k) for k in ("depth", "score", "nodes", "nps", "time_ms")})
+    return search
 
 
 PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
@@ -261,6 +340,11 @@ def api_state():
         return jsonify(_state_payload())
 
 
+@app.route("/api/thinking", methods=["GET"])
+def api_thinking():
+    return jsonify(_thinking_payload())
+
+
 @app.route("/api/new_game", methods=["POST"])
 def api_new_game():
     data = request.get_json(silent=True) or {}
@@ -294,6 +378,7 @@ def api_new_game():
         except Exception as e:
             return jsonify({"error": f"failed to start engine: {e}"}), 500
         _shutdown_engines()
+        _clear_thinking()
         state["engine_white"], state["engine_black"] = white, black
         state["board"] = board
         state["mode"] = mode
@@ -354,20 +439,28 @@ def api_engine_move():
         engine = _engine_for_turn()
         if engine is None:
             return jsonify({"error": "no engine configured for this side"}), 400
+        search = _start_thinking(board)
         try:
             t0 = time.perf_counter()
-            uci = engine.bestmove(board, movetime_ms=state["movetime_ms"])
+            uci = engine.bestmove(board, movetime_ms=state["movetime_ms"],
+                                  on_info=lambda info: _hear(search, info))
             think_ms = int((time.perf_counter() - t0) * 1000)
         except Exception as e:
+            _clear_thinking()
             return jsonify({"error": f"engine error: {e}"}), 500
         if not uci or uci == "0000":
+            _clear_thinking()
             return jsonify({"error": "engine returned no move"}), 500
         try:
             move = chess.Move.from_uci(uci)
         except ValueError:
+            _clear_thinking()
             return jsonify({"error": f"engine returned invalid UCI: {uci}"}), 500
         if move not in board.legal_moves:
+            _clear_thinking()
             return jsonify({"error": f"engine returned illegal move: {uci}"}), 500
+        with _thinking_lock:
+            search.update(active=False, move=uci)
         _push(move, think_ms)
         return jsonify(_state_payload())
 
@@ -379,6 +472,7 @@ def api_undo():
         state["resigned"] = None
         if not state["history"]:
             return jsonify(_state_payload())
+        _clear_thinking()
         pops = 2 if state["mode"] == "human_vs_engine" and len(state["history"]) >= 2 else 1
         for _ in range(pops):
             if state["history"]:

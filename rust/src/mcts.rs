@@ -42,6 +42,16 @@ const KEEP_STATE_VISITS: u32 = 8;
 //1.4GB with the kept states.
 pub const MAX_NODES: usize = 20_000_000;
 const PRUNE_KEEP_VISITS: u32 = 8;
+//mcts.REPORT_SECONDS
+const REPORT_EVERY: Duration = Duration::from_millis(200);
+
+//How a search stands, for reporting.
+pub struct Progress {
+    pub sims: u64,
+    pub pv: Vec<String>,
+    //(move, percent of the root's visits, q, mates at once), most visited first
+    pub candidates: Vec<(String, f64, f64, bool)>,
+}
 
 struct NodeState {
     board: Board,
@@ -269,13 +279,56 @@ pub(crate) fn repeated_positions(history: &[u64]) -> SeenSet {
     twice
 }
 
+//Best child first by (visits, q); equals keep their order, as Python's sort does.
+fn ranked(tree: &Tree, idx: usize) -> Vec<usize> {
+    let (cs, cl) = tree.arena[idx].children().unwrap_or((0, 0));
+    let mut order: Vec<usize> = (cs..cs + cl).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&tree.arena[a], &tree.arena[b]);
+        b.visits.cmp(&a.visits).then(b.q().total_cmp(&a.q()))
+    });
+    order
+}
+
+//mcts._report. It only reads the tree; None before any root move has a visit.
+fn progress(tree: &Tree, board: &Board, sims: u64) -> Option<Progress> {
+    let root = ranked(tree, 0);
+    let total: u64 = root.iter().map(|&i| tree.arena[i].visits as u64).sum();
+    if total == 0 {
+        return None;
+    }
+    let candidates = root
+        .iter()
+        .take(5)
+        .map(|&i| &tree.arena[i])
+        .filter(|c| c.visits > 0)
+        .map(|c| {
+            let percent = 100.0 * c.visits as f64 / total as f64;
+            let mates = c.terminal == Some(Terminal::Loss);
+            (uci::to_uci(board, c.mv.unwrap()), percent, c.q(), mates)
+        })
+        .collect();
+    let mut pv = Vec::new();
+    let (mut idx, mut board) = (0, board.clone());
+    while let Some(&best) = ranked(tree, idx).first() {
+        if tree.arena[best].visits == 0 {
+            break;
+        }
+        let mv = tree.arena[best].mv.unwrap();
+        pv.push(uci::to_uci(&board, mv));
+        board.play_unchecked(mv);
+        idx = best;
+    }
+    Some(Progress { sims, pv, candidates })
+}
+
 //Build (or adopt) the root and run simulations until the cap or deadline,
 //pruning the tree whenever it reaches `max_nodes`. Returns the tree (root at index 0, with children after
 //>=2 simulations) and the number of simulations run in THIS call (a promoted
 //root keeps old visits).
 fn run(
     net: &Net, board: &Board, history: &[u64], deadline: Option<Instant>, cap: u64,
-    max_nodes: usize, promoted: Option<Tree>,
+    max_nodes: usize, promoted: Option<Tree>, report: &mut Option<&mut dyn FnMut(Progress)>,
 ) -> (Tree, u64) {
     let mut tree = promoted.unwrap_or_else(|| {
         let mut t = Tree { arena: Vec::with_capacity(1024) };
@@ -288,10 +341,19 @@ fn run(
     seen.insert(board.hash());
 
     let mut sims: u64 = 0;
+    let mut next_report = Instant::now() + REPORT_EVERY;
     loop {
         simulate(&mut tree, 0, &root, net, &mut seen);
         tree.arena[0].visits += 1; //the root's own visit (see bestMove in mcts.py)
         sims += 1;
+        if let Some(report) = report.as_mut() {
+            if sims % 16 == 0 && Instant::now() >= next_report {
+                if let Some(p) = progress(&tree, board, sims) {
+                    report(p);
+                }
+                next_report = Instant::now() + REPORT_EVERY;
+            }
+        }
         if sims >= cap {
             break;
         }
@@ -325,7 +387,7 @@ pub struct SearchResult {
 //tree out; pass a `&mut None` throwaway to search statelessly.
 pub fn search(
     net: &Net, fen: &str, history: &[u64], movetime_s: f64, max_sims: Option<u64>,
-    cache: &mut Option<TreeCache>, reuse: bool,
+    cache: &mut Option<TreeCache>, reuse: bool, mut report: Option<&mut dyn FnMut(Progress)>,
 ) -> Result<SearchResult, String> {
     let board = Board::from_fen(fen, false).map_err(|e| format!("bad fen: {:?}", e))?;
     //Taken unconditionally: a stale tree from an unrelated position would just
@@ -341,7 +403,14 @@ pub fn search(
     }
 
     let cap = max_sims.unwrap_or(u64::MAX);
-    let (tree, sims) = run(net, &board, history, deadline_for(movetime_s), cap, MAX_NODES, promoted);
+    let (tree, sims) = run(
+        net, &board, history, deadline_for(movetime_s), cap, MAX_NODES, promoted, &mut report,
+    );
+    if let Some(report) = report.as_mut() {
+        if let Some(p) = progress(&tree, &board, sims) {
+            report(p);
+        }
+    }
 
     let (cs, cl) = match tree.arena[0].children() {
         Some(c) => c,
@@ -376,7 +445,7 @@ pub fn tree_size(
     net: &Net, fen: &str, sims: u64, max_nodes: usize,
 ) -> Result<(u64, usize, usize), String> {
     let board = Board::from_fen(fen, false).map_err(|e| format!("bad fen: {:?}", e))?;
-    let (tree, sims) = run(net, &board, &[], None, sims, max_nodes, None);
+    let (tree, sims) = run(net, &board, &[], None, sims, max_nodes, None, &mut None);
     let states = tree.arena.iter().filter(|n| n.state.is_some()).count();
     Ok((sims, tree.arena.len(), states))
 }
@@ -387,7 +456,7 @@ pub fn root_child_stats(
     net: &Net, fen: &str, history: &[u64], sims: u64, max_nodes: usize,
 ) -> Result<Vec<(String, u32, f64)>, String> {
     let board = Board::from_fen(fen, false).map_err(|e| format!("bad fen: {:?}", e))?;
-    let (mut tree, _) = run(net, &board, history, None, sims, max_nodes, None);
+    let (mut tree, _) = run(net, &board, history, None, sims, max_nodes, None, &mut None);
     if tree.arena[0].evaluated && tree.arena[0].child_count == 0 {
         let acc = Accumulator::from_board(net, &board);
         attach_children(&mut tree, 0, &NodeState { board: board.clone(), acc }, net);

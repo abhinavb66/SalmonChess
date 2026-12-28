@@ -14,6 +14,7 @@ async function call(method, url, body, signal) {
 }
 
 export const getState = () => call("GET", "/api/state");
+export const getThinking = () => call("GET", "/api/thinking");
 export const getEngines = () => call("GET", "/api/engines");
 export async function newGame(setup) {
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), START_TIMEOUT_MS);

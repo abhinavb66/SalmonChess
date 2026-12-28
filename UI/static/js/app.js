@@ -2,13 +2,13 @@ import * as api from "./api.js";
 import {createBoard} from "./board.js";
 import {renderPlay, whenIdle as playIdle} from "./play.js";
 import {renderLobby} from "./lobby.js";
-import {renderLab, whenIdle as labIdle} from "./lab.js";
+import {renderLab, paintThinking, whenIdle as labIdle} from "./lab.js";
 import {loadSettings, loadLastSetup, saveLastSetup, initSettingsDialog} from "./settings.js";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const TABS = ["lobby", "play", "lab"];
 
-export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null};
+export const app = {state: null, engines: [], settings: loadSettings(), viewPly: null, thinking: null, moving: false, flipped: false, error: null, thought: null};
 
 //per-tab render hooks
 export const renderers = {lobby: () => renderLobby(app, {startGame}), play: renderPlayTab, lab: renderLabTab};
@@ -16,9 +16,26 @@ export const renderers = {lobby: () => renderLobby(app, {startGame}), play: rend
 let board = null, boardKey = null, creating = false, runningGen = null;
 let labBoard = null, labKey = null, labCreating = false;
 
+//set when the server may know something newer about the bot's thinking
+let thoughtStale = true, asking = false;
+const THOUGHT_POLL_MS = 250;
+
+//only the Lab shows it: ask while a bot is to move, then once more for its last word
+async function pollThought() {
+  if (asking || current !== "lab" || !app.state || !app.state.has_game || !(app.thinking || thoughtStale)) return;
+  asking = true;
+  const g = gen;
+  thoughtStale = false;
+  try {
+    const t = await api.getThinking();
+    if (g === gen) { app.thought = t; paintThinking(app); }
+  } catch { thoughtStale = true; } //the next tick asks again
+  finally { asking = false; }
+}
+
 //bumped whenever state is replaced by something other than a response to the current game (new game, undo, resign); in-flight responses from an older gen are dropped
 let gen = 0;
-export const bumpGen = () => { app.thinking = null; app.moving = false; app.error = null; return ++gen; };
+export const bumpGen = () => { app.thinking = null; app.moving = false; app.error = null; app.thought = null; thoughtStale = true; return ++gen; };
 
 const rerender = () => { markError(); if (current) renderers[current](); };
 const fail = (e, retry = false) => { app.error = {msg: e.message || String(e), retry}; rerender(); };
@@ -120,6 +137,7 @@ export function showTab(name) {
   if ((name === "play" || name === "lab") && !(app.state && app.state.has_game)) name = "lobby";
   if (location.hash !== "#" + name) { location.hash = name; return; }
   current = name;
+  thoughtStale = true;
   markTab(name);
   renderers[name]();
 }
@@ -135,6 +153,7 @@ function markTab(name) {
 
 export function setState(payload) {
   app.state = payload;
+  thoughtStale = true;
   if (current) renderers[current]();
 }
 
@@ -190,6 +209,7 @@ async function init() {
   });
   applyAppearance();
   window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+  setInterval(pollThought, THOUGHT_POLL_MS);
   boot();
 }
 
