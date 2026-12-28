@@ -23,6 +23,7 @@ MATE_THRESHOLD = MATE - 1000    #scores at least this large represent a forced m
 INF = MATE + 1
 
 DELTA_MARGIN = 200              #centipawn safety margin for quiescence delta pruning
+LAZY_MARGIN = 150               #more than eval.terms adds in 99.8% of quiet positions
 
 nodes = 0                       #positions visited in the current search
 
@@ -192,8 +193,15 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True, ev=None):
                 break
         return best
 
-    stand_pat = _sign(board) * eval.score(ev)
-    best = stand_pat
+    #Lazy evaluation: when material and square tables alone are far outside the
+    #window, the positional terms would not bring the score back into it.
+    static = _sign(board) * eval.score(ev)
+    if delta and static - LAZY_MARGIN >= beta:
+        return static - LAZY_MARGIN
+    if delta and static + LAZY_MARGIN <= alpha:
+        best = static + LAZY_MARGIN
+    else:
+        best = static = _sign(board) * eval.evaluate(ev, board)
     if best > alpha:
         alpha = best
     if alpha >= beta:
@@ -202,7 +210,7 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True, ev=None):
     for move in _ordered_captures(board):
         #Delta pruning: skip captures too small to raise alpha (never promotions).
         if delta and move.promotion is None:
-            if stand_pat + _victim_value(board, move) + DELTA_MARGIN <= alpha:
+            if static + _victim_value(board, move) + DELTA_MARGIN <= alpha:
                 continue
         child = copy.copy(board)
         child.play(move)

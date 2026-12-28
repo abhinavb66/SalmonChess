@@ -80,7 +80,7 @@ fn classic_eval(fen: &str, moves: Vec<String>) -> PyResult<i32> {
         state = Classic.child(&state, &board, mv, &after);
         board = after;
     }
-    Ok(state.score())
+    Ok(Classic.white_score(&state, &board))
 }
 
 fn find_move(board: &Board, uci_str: &str) -> PyResult<cozy_chess::Move> {
@@ -167,7 +167,7 @@ impl RustEngine {
         let mut after = board.clone();
         after.play_unchecked(mv);
         let acc = self.net.child(&self.net.root(&board), &board, mv, &after);
-        Ok(self.net.eval(&acc, after.side_to_move()))
+        Ok(self.net.eval(&acc, &after))
     }
 
     //Test/debug hook: (arena_len, root_visits) of the tree cached by the last
