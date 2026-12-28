@@ -38,6 +38,9 @@ POSITIONS = [
     ("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 5),                     #ladder mate
     ("8/8/8/K7/8/6RR/2k5/8 b - - 0 1", 5),                      #getting mated
     ("8/8/8/4k3/8/8/4K2R/8 w - - 98 80", 4),                    #fifty-move boundary
+    #a later move's null window comes back at exactly alpha + 1, the least that
+    #must be searched again
+    ("b2b4/1rp4r/2k4p/2Pn2pP/3P4/4q1RN/R1K3B1/1N3Q2 w - - 0 49", 2),
 ]
 
 
