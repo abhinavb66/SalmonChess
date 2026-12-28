@@ -124,6 +124,19 @@ def test_exact_search_parity():
                 f"{fen} delta={delta} tt={use_tt}: {(score, alphabeta.nodes)} != {rs}"
 
 
+#A mate stored in the table counts from its own node, so reaching it by a longer
+#path must not change its distance. Here that decides the score and node count.
+def test_mate_distance_through_table():
+    if not rust_alphabeta.AVAILABLE:
+        return _skip()
+    fen = "8/8/8/K7/8/6RR/2k5/8 b - - 0 1"
+    board = cc.Board.from_fen(fen)
+    alphabeta.reset()
+    score = alphabeta.negamax(board, Accumulator.from_board(NET, board), NET, 4, -INF, INF)
+    rs = _engine().ab_value(fen, [], 4, True, True)
+    assert (score, alphabeta.nodes) == rs, f"{(score, alphabeta.nodes)} != {rs}"
+
+
 def test_history_parity():
     if not rust_alphabeta.AVAILABLE:
         return _skip()
