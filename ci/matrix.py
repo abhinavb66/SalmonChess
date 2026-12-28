@@ -15,7 +15,7 @@ GAMES_PER_JOB = 40
 
 _SHARED = ["gauntlet.py", "openings.txt", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
 _PATHS = {
-    "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py"],
+    "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py", "book.py", "tablebase.py", "books/*"],
     "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],
     #borrows minimax's search helpers, eval's piece values and SalmonNNUE's net loading
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
