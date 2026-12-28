@@ -27,10 +27,10 @@ _search = _search_fn()
 
 
 #Book and tablebases are opt-in, so matches measure the search by default.
-def bestMove(board, depth, time, history):
+def bestMove(board, depth, time, history, info=None):
     move = (book.probe(board, os.environ.get("SALMON_BOOK"))
             or tablebase.probe(board, os.environ.get("SALMON_SYZYGY")))
-    return move or _search(board, depth=depth, time=time, history=history)
+    return move or _search(board, depth=depth, time=time, history=history, info=info)
 
 
 if __name__ == "__main__":

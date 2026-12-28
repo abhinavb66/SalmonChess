@@ -17,7 +17,7 @@ import time as _time
 
 import numpy as np
 
-from common import to_uci, repeated_positions
+from common import to_uci, repeated_positions, uci_score
 import minimax
 from nnue.network import Accumulator, policy_index
 from minimax import (MATE_THRESHOLD, INF, DELTA_MARGIN, _EXACT, _LOWER, _UPPER,
@@ -246,7 +246,8 @@ def search_root(board, acc, net, depth, deadline=None, pv_move=None, seen=None):
     return best_move, best_score
 
 
-def bestMove(board, depth=64, time=minimax.default_movetime, history=None, net=None):
+def bestMove(board, depth=64, time=minimax.default_movetime, history=None, net=None,
+             info=None):
     if net is None:
         raise ValueError("alphabeta.bestMove requires a net")
     reset()
@@ -267,6 +268,12 @@ def bestMove(board, depth=64, time=minimax.default_movetime, history=None, net=N
             break                       #discard the incomplete depth, keep last best
         best_move = move
         pv_move = move
+        if info is not None:
+            try:
+                info(depth=d, score=uci_score(score), nodes=nodes,
+                     pv=minimax.principal_variation(board, move, _tt, d))
+            except Exception:
+                info = None             #reporting must never cost the move
         if abs(score) >= MATE_THRESHOLD:
             break                       #forced mate found, no need to search deeper
         if deadline is not None and _time.monotonic() >= deadline:

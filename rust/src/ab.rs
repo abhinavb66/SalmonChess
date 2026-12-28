@@ -205,6 +205,26 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
     }
 
+    //minimax.principal_variation: the root move, then the table's best moves.
+    fn principal_variation(&self, board: &Board, mut mv: Move, length: u32) -> Vec<String> {
+        let mut board = board.clone();
+        let mut line = Vec::new();
+        let mut seen = Vec::new();
+        loop {
+            line.push(uci::to_uci(&board, mv));
+            seen.push(board.hash());
+            board.play_unchecked(mv);
+            if line.len() >= length as usize || seen.contains(&board.hash()) {
+                return line;
+            }
+            match self.tt.get(board.hash()) {
+                Some(Entry { mv: Some(next), bound: Bound::Exact | Bound::Lower, .. })
+                    if uci::legal_moves(&board).contains(&next) => mv = next,
+                _ => return line,
+            }
+        }
+    }
+
     fn history_slot(&mut self, board: &Board, mv: Move) -> &mut u64 {
         let piece = board.piece_on(mv.from).unwrap();
         &mut self.history[board.side_to_move() as usize][piece as usize][mv.to as usize]
@@ -446,10 +466,20 @@ pub struct SearchResult {
     pub depth: u32,     //deepest completed
 }
 
+//A completed depth, for reporting.
+pub struct Iteration {
+    pub depth: u32,
+    pub score: i32,
+    pub nodes: u64,
+    pub pv: Vec<String>,
+}
+
 //Iterative deepening within the budget, mirroring the Python bestMoves. `game`
-//is the hashes of the positions preceding `board`.
+//is the hashes of the positions preceding `board`; `report` hears of each
+//completed depth.
 pub fn best_move<E: Evaluator>(
     eval: &E, board: &Board, game: &[u64], max_depth: u32, movetime_s: f64, pvs: bool,
+    mut report: Option<&mut dyn FnMut(Iteration)>,
 ) -> SearchResult {
     let legal = uci::legal_moves(board);
     let mut result = SearchResult { best_uci: "0000".to_string(), score: 0, nodes: 0, depth: 0 };
@@ -476,6 +506,10 @@ pub fn best_move<E: Evaluator>(
         pv = Some(mv);
         result.score = score;
         result.depth = d;
+        if let Some(report) = report.as_mut() {
+            let pv = search.principal_variation(board, mv, d);
+            report(Iteration { depth: d, score, nodes: search.nodes, pv });
+        }
         if score.abs() >= MATE_THRESHOLD || search.check_time().is_err() {
             break;
         }

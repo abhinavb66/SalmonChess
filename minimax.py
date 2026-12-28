@@ -14,11 +14,11 @@ import time as _time
 import cozy_chess as cc
 
 import eval
-from common import to_uci, from_uci, insufficient_material, terminal_result, repeated_positions
+from common import (MATE, to_uci, from_uci, insufficient_material, terminal_result,
+                    repeated_positions, uci_score)
 
 default_movetime = 1            #seconds per move when the GUI gives no limit
 
-MATE = 1_000_000                #score for being checkmated at ply 0
 MATE_THRESHOLD = MATE - 1000    #scores at least this large represent a forced mate
 INF = MATE + 1
 
@@ -339,11 +339,31 @@ def search_root(board, depth, deadline=None, pv_move=None, seen=None):
     return best_move, best_score
 
 
+#The line a finished iteration expects, for reporting: the root move, then the
+#table's best moves. It only reads the table. An upper bound's move was never
+#shown to be best, so the line stops there.
+def principal_variation(board, move, table, length):
+    board = copy.copy(board)
+    line, seen = [], set()
+    while True:
+        line.append(to_uci(board, move))
+        seen.add(board.hash())
+        board.play(move)
+        entry = table.get(board.hash())
+        if (len(line) >= length or entry is None or entry[2] == _UPPER
+                or board.hash() in seen):
+            return line
+        move = entry[3]
+        if move is None or move not in list(board.generate_moves()):
+            return line
+
+
 #Find the best move via iterative deepening within the time budget.
 #depth caps the maximum search depth; time is the budget in seconds (pass
 #math.inf for a pure fixed-depth search). history is the list of position
-#hashes preceding the current one, for draw-by-repetition detection.
-def bestMove(board, depth=64, time=default_movetime, history=None):
+#hashes preceding the current one, for draw-by-repetition detection. info, if
+#given, is told about each completed depth (see common.Reporter).
+def bestMove(board, depth=64, time=default_movetime, history=None, info=None):
     global nodes, _history
     nodes = 0
     _tt.clear()                 #table persists across deepening iterations, not searches
@@ -366,6 +386,12 @@ def bestMove(board, depth=64, time=default_movetime, history=None):
             break                       #discard the incomplete depth, keep last best
         best_move = move
         pv_move = move
+        if info is not None:
+            try:
+                info(depth=d, score=uci_score(score), nodes=nodes,
+                     pv=principal_variation(board, move, _tt, d))
+            except Exception:
+                info = None             #reporting must never cost the move
         if abs(score) >= MATE_THRESHOLD:
             break                       #forced mate found, no need to search deeper
         if deadline is not None and _time.monotonic() >= deadline:

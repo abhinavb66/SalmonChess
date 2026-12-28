@@ -41,14 +41,44 @@ fn legal_moves_uci(fen: &str) -> PyResult<Vec<String>> {
         .collect())
 }
 
+//Hands a search's reports to Python, taking the GIL only for the call. A
+//callback that raises is not called again, and the search carries on.
+struct Reports(Option<Py<PyAny>>);
+
+impl Reports {
+    fn send<A>(&mut self, args: A)
+    where
+        A: for<'py> pyo3::call::PyCallArgs<'py>,
+    {
+        if let Some(callback) = &self.0 {
+            if Python::attach(|py| callback.call1(py, args).is_err()) {
+                self.0 = None;
+            }
+        }
+    }
+
+    fn depth(&mut self, i: ab::Iteration) {
+        self.send((i.depth, i.score, i.nodes, i.pv));
+    }
+}
+
 //Salmon's search (ab.rs over classic.rs). Returns (uci, score, nodes, depth)
 //for the deepest completed iteration. GIL released for the whole search.
 #[pyfunction]
+#[pyo3(signature = (fen, history, max_depth, movetime_s, report=None))]
 fn search_classic(
     py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
+    report: Option<Py<PyAny>>,
 ) -> PyResult<(String, i32, u64, u32)> {
     let board = parse_board(fen)?;
-    let r = py.detach(|| ab::best_move(&Classic, &board, &history, max_depth, movetime_s, true));
+    let r = py.detach(|| {
+        let listening = report.is_some();
+        let mut reports = Reports(report);
+        let mut each = |i| reports.depth(i);
+        let each: Option<&mut dyn FnMut(ab::Iteration)> =
+            if listening { Some(&mut each) } else { None };
+        ab::best_move(&Classic, &board, &history, max_depth, movetime_s, true, each)
+    });
     Ok((r.best_uci, r.score, r.nodes, r.depth))
 }
 
@@ -116,15 +146,24 @@ impl RustEngine {
     }
 
     //Best move by MCTS. Returns (uci, simulations run this call). GIL released
-    //for the whole search (RustEngine is frozen; the cache is behind a Mutex).
+    //for the whole search (RustEngine is frozen; the cache is behind a Mutex,
+    //which is not held while searching, so a report may call back in).
+    #[pyo3(signature = (fen, history, movetime_s, max_sims, report=None))]
     fn search(
         &self, py: Python<'_>, fen: &str, history: Vec<u64>, movetime_s: f64,
-        max_sims: Option<u64>,
+        max_sims: Option<u64>, report: Option<Py<PyAny>>,
     ) -> PyResult<(String, u64)> {
         py.detach(|| {
-            let mut cache = self.cache.lock().unwrap();
-            mcts::search(&self.net, fen, &history, movetime_s, max_sims,
-                         &mut cache, self.tree_reuse)
+            let mut cache = self.cache.lock().unwrap().take();
+            let listening = report.is_some();
+            let mut reports = Reports(report);
+            let mut each = |p: mcts::Progress| reports.send((p.sims, p.pv, p.candidates));
+            let each: Option<&mut dyn FnMut(mcts::Progress)> =
+                if listening { Some(&mut each) } else { None };
+            let result = mcts::search(&self.net, fen, &history, movetime_s, max_sims,
+                                      &mut cache, self.tree_reuse, each);
+            *self.cache.lock().unwrap() = cache;
+            result
         })
         .map(|r| (r.best_uci, r.sims))
         .map_err(PyValueError::new_err)
@@ -132,11 +171,20 @@ impl RustEngine {
 
     //SalmonNNUEPure's alpha-beta (ab.rs). Returns (uci, score, nodes, depth) for
     //the deepest completed iteration. GIL released for the whole search.
+    #[pyo3(signature = (fen, history, max_depth, movetime_s, report=None))]
     fn search_ab(
         &self, py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
+        report: Option<Py<PyAny>>,
     ) -> PyResult<(String, i32, u64, u32)> {
         let board = parse_board(fen)?;
-        let r = py.detach(|| ab::best_move(&self.net, &board, &history, max_depth, movetime_s, false));
+        let r = py.detach(|| {
+            let listening = report.is_some();
+            let mut reports = Reports(report);
+            let mut each = |i| reports.depth(i);
+            let each: Option<&mut dyn FnMut(ab::Iteration)> =
+                if listening { Some(&mut each) } else { None };
+            ab::best_move(&self.net, &board, &history, max_depth, movetime_s, false, each)
+        });
         Ok((r.best_uci, r.score, r.nodes, r.depth))
     }
 
@@ -242,6 +290,7 @@ impl RustEngine {
 fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__doc__", "Rust searches and NNUE inference for the SalmonChess engines")?;
     m.add("TT_LIMIT", ab::TT_LIMIT)?;
+    m.add("REPORTS", true)?;        //the searches take a report callback
     m.add_function(wrap_pyfunction!(zobrist_hash, m)?)?;
     m.add_function(wrap_pyfunction!(legal_moves_uci, m)?)?;
     m.add_function(wrap_pyfunction!(search_classic, m)?)?;

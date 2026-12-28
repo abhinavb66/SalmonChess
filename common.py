@@ -6,10 +6,14 @@
 import collections
 import math
 import sys
+import time
 
 import cozy_chess as cc
 
 default_movetime = 1            #seconds per move when the GUI gives no limit
+
+MATE = 1_000_000                #alpha-beta score for being checkmated at ply 0
+_CP_LIMIT = 10000               #centipawns for a win probability of 0 or 1
 
 _SQ_NAMES = ["abcdefgh"[i % 8] + str(i // 8 + 1) for i in range(64)]
 _PROMO_CHAR = {cc.Piece.Knight: "n", cc.Piece.Bishop: "b",
@@ -77,6 +81,57 @@ def repeated_positions(history):
     return {h for h, n in counts.items() if n >= 2}
 
 
+#An alpha-beta score as UCI writes it, from the side to move's view.
+def uci_score(score):
+    if abs(score) < MATE - 1000:
+        return f"cp {score}"
+    moves = (MATE - abs(score) + 1) // 2
+    return f"mate {moves if score > 0 else -moves}"
+
+
+#The same for a tree search's value in [-1,1], on the scale of Net.eval_cp
+def value_score(q):
+    if abs(q) >= 1:
+        return f"cp {int(math.copysign(_CP_LIMIT, q))}"
+    cp = round(400 * math.log((1 + q) / (1 - q)))
+    return f"cp {max(-_CP_LIMIT, min(_CP_LIMIT, cp))}"
+
+
+#Prints what a search reports while it runs. The searches call it with the node
+#(or simulation) count, the best line as UCI moves and, where they have them, a
+#depth, a score (from the two functions above) and each candidate move's share
+#as (move, percent, score or None). UCI has no field for shares, so they follow
+#as "info string share <move> <percent> [cp|mate <n>] share ...".
+class Reporter:
+    def __init__(self, write=print):
+        self.write = write
+        self.start = time.monotonic()
+
+    def __call__(self, nodes, pv, depth=None, score=None, shares=()):
+        elapsed = max(time.monotonic() - self.start, 1e-6)
+        line = "info"
+        if depth is not None:
+            line += f" depth {depth}"
+        if score is not None:
+            line += f" score {score}"
+        line += f" nodes {nodes} nps {int(nodes / elapsed)} time {int(elapsed * 1000)}"
+        if pv:
+            line += " pv " + " ".join(pv)
+        self.write(line)
+        if shares:
+            self.write("info string " + " ".join(
+                f"share {move} {percent:.1f}" + (f" {s}" if s else "")
+                for move, percent, s in shares))
+
+
+#What the Rust alpha-beta calls after each depth, with its score still a number
+def depth_report(info):
+    if info is None:
+        return None
+    return lambda depth, score, nodes, pv: info(depth=depth, score=uci_score(score),
+                                                nodes=nodes, pv=pv)
+
+
 #Parse the integer-valued go parameters into (max_depth, movetime_seconds).
 #movetime is math.inf for a pure fixed-depth search ("go depth N").
 def parse_go(arg, default_depth, white_to_move):
@@ -111,7 +166,9 @@ def parse_go(arg, default_depth, white_to_move):
 
 
 #UCI stdin/stdout main loop, parameterized by the engine's move function:
-#bestmove_fn(board, depth=..., time=..., history=[...]) -> UCI move string.
+#bestmove_fn(board, depth=..., time=..., history=[...], info=Reporter) -> UCI
+#move string. It reports from the thread that searches and before returning, so
+#no info line can follow the bestmove.
 #UCI protocol: https://www.wbec-ridderkerk.nl/html/UCIProtocol.html
 def run_uci_loop(name, author, bestmove_fn, default_depth=10):
     sys.stdout.reconfigure(line_buffering=True)
@@ -166,5 +223,6 @@ def run_uci_loop(name, author, bestmove_fn, default_depth=10):
         elif(arg[0] == "go"):
             white_to_move = board.side_to_move() == cc.Color.White
             max_depth, movetime = parse_go(arg, depth, white_to_move)
-            move = bestmove_fn(board, depth=max_depth, time=movetime, history=history)
+            move = bestmove_fn(board, depth=max_depth, time=movetime, history=history,
+                               info=Reporter())
             print(f"bestmove {move}")
