@@ -39,20 +39,22 @@ changes to `rust/`.
 
 | Engine | How it picks a move | Rating with Rust |
 |---|---|---|
-| [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2540 |
-| [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2520 |
-| [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2490 |
+| [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2590 |
+| [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2580 |
+| [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2530 |
 | [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | about 880 (rough) |
 
-The top three ratings are each roughly ±60 to 90, so **they are too close to
-rank**. They were measured in CI at 1 second a move against Stockfish limited to
-UCI_Elo 2300 and 2500 (Stockfish had 0.3 seconds a move). They are not human or
-online ratings, and they shift with the opponents used. The ratings shown inside
-the web UI (as in the screenshot) are older figures. SalmonPolicy's is only a
-rough estimate, from 200 games against Stockfish's weakest setting (1320).
+The top three ratings are each roughly ±30, so **Salmon and SalmonNNUEPure are
+too close to rank**, and SalmonNNUE is probably slightly weaker. They come from
+720 to 960 games each, played in CI at 1 second a move against Stockfish limited
+to UCI_Elo 2300, 2500 and 2700 (Stockfish had 0.3 seconds a move). They are not
+human or online ratings, and they shift with the opponents used. SalmonPolicy's
+is only a rough estimate, from 200 games against Stockfish's weakest setting
+(1320). The web UI shows the same ratings, whether or not the Rust version is
+built.
 
-Without Rust, Salmon measured about 2300 on the same scale. There are no
-comparable figures for the other engines in Python.
+Without Rust, Salmon measured about 2360 against the same opponents. There are
+no comparable figures for the other engines in Python.
 
 All of them speak [UCI](https://en.wikipedia.org/wiki/Universal_Chess_Interface),
 so they also work in chess programs that accept UCI engines: run the engine
@@ -74,7 +76,7 @@ In bash or zsh, with the virtual environment active:
 for t in test_*.py; do python "$t" || echo "FAILED: $t"; done
 ```
 
-This takes a few minutes. Any failure is listed with `FAILED:`. Some checks skip
+This takes a minute or two. Any failure is listed with `FAILED:`. Some checks skip
 themselves when an optional piece is missing, such as the Rust extension or
 PyTorch.
 

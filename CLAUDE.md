@@ -1,59 +1,85 @@
 # CLAUDE.md
 
-Guidance for working on SalmonChess, a chess project with three engines written
-in Python.
+Guidance for working on SalmonChess, a chess project with four engines written
+in Python and Rust.
 
 ## Overview
 
-SalmonChess ships three UCI engines over cozy-chess boards (`cozy-chess` is a
+SalmonChess ships four UCI engines over cozy-chess boards (`cozy-chess` is a
 fast native move generator; `python-chess` is kept for the tests as a
-correctness oracle, for the web UI, and for the training pipeline):
+correctness oracle, for the web UI, for Salmon's book and tablebases, and for
+the training pipeline):
 
 - **Salmon** (`Salmon.py`) — classical alpha-beta search + hand-written
-  evaluation. ~2000 Elo measured vs Stockfish UCI_Elo anchors.
+  evaluation.
 - **SalmonNNUE** (`SalmonNNUE.py`) — NNUE-style value+policy network driving
   a Monte Carlo Tree Search (an Lc0-shaped search with an NNUE-style net).
-  Ships a Rust hot loop (`rust/`) that the engine prefers when built, with a
-  pure-Python fallback so the repo works without a Rust toolchain.
-- **SalmonNNUEPure** (`SalmonNNUEPure.py`) — the "pure NNUE" shape: classical-style
-  alpha-beta search (negamax, quiescence, TT, killers/history) scoring
-  leaves with SalmonNNUE's value head via an incremental accumulator; no
-  policy head, no tree. Pure Python/NumPy. Measured at 1 s/move on the CI
-  runners (PR #42, 240 games): ~2061 ± 45 Elo vs Stockfish UCI_Elo anchors,
-  in the same run as Salmon ~2027 ± 44 and SalmonNNUE (Rust) ~2453 ± 49.
-  Earlier, on a different machine, only 6 games of h2h had it at 1.5/6 vs
-  Salmon (~-190 Elo); on CI hardware the two now rate about level. 4/6 vs
-  SalmonNNUE (~+120 Elo), but that last run had no Rust extension, so
-  SalmonNNUE was its Python MCTS on the same v3 net: a like-for-like Python
-  search comparison, not a match against the Rust SalmonNNUE. Speed: ~33-39k
-  nps at fixed depth 5 (~0.6x classical Salmon's 57-65k), 64k vs 90k nodes in
-  2 s. So at Python speeds alpha-beta seems to extract more from this net than
-  ~3k sims/s of MCTS, yet the 6-game h2h went to the hand-written eval.
+- **SalmonNNUEPure** (`SalmonNNUEPure.py`) — the "pure NNUE" shape:
+  classical-style alpha-beta search scoring leaves with SalmonNNUE's value
+  head; no policy head by default, no tree.
+- **SalmonPolicy** (`SalmonPolicy.py`) — plays the policy head's favourite
+  legal move with no search (always queening). Not covered by the CI gauntlet
+  or bench.
 
-All three speak UCI on stdin/stdout through the shared front end in `common.py`,
-and all three are playable in the local web UI.
+The first three search in Rust (`rust/`) when it is built, and in pure Python
+otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
+(Salmon), 25x (SalmonNNUEPure) and 100x (SalmonNNUE) more positions a second.
+
+Ratings, all from the CI gauntlet (1 s/move, Rust, against Stockfish at UCI_Elo
+2300, 2500 and 2700):
+
+- Salmon: 2587 ± 28 (720 games)
+- SalmonNNUEPure: 2579 ± 25 (960 games)
+- SalmonNNUE: 2534 ± 28 (720 games)
+- SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
+  0.1 s/move.
+
+**A rating shifts with the opponents**: the Python Salmon rated ~2020 against
+Stockfish 1800-2200 but ~2360 against 2300-2700. Only compare numbers measured
+against the same ones. A single CI run (120 games per version) can differ by
+100 Elo by chance, so measure a strength change with a longer match.
+
+All four speak UCI on stdin/stdout through the shared front end in `common.py`,
+and all four are playable in the local web UI.
 
 ## Architecture
 
 - `common.py` — shared engine plumbing: cozy<->UCI move translation
   (`to_uci`/`from_uci`, handling cozy's king-takes-rook castling encoding),
   `terminal_result` (mate/stalemate/fifty-move/insufficient material),
-  `parse_go` (time controls: `movetime`, `depth`, `wtime`/`btime`/`winc`/
-  `binc`), and `run_uci_loop(name, author, bestmove_fn)` — the whole UCI
-  stdin loop, parameterized by `bestmove_fn(board, depth, time, history)`.
-- `Salmon.py` — thin entry point binding `run_uci_loop` to `minimax.bestMove`.
-- `minimax.py` — the classical search: negamax with fail-soft alpha-beta,
-  iterative deepening within a time budget, quiescence (with delta pruning),
-  a transposition table keyed by cozy's native `board.hash()`, and
-  killer/history move ordering. Boards advance by `copy.copy` + `play`.
-- `eval.py` — classical static evaluation: centipawn piece values plus
-  piece-square tables (separate middlegame/endgame tables for pawns/kings).
+  `repeated_positions`, `parse_go` (time controls: `movetime`, `depth`,
+  `wtime`/`btime`/`winc`/`binc`), and `run_uci_loop(name, author, bestmove_fn)` —
+  the whole UCI stdin loop, parameterized by
+  `bestmove_fn(board, depth, time, history, info=...)`.
+  `Reporter` prints the UCI `info` lines every engine sends while it searches;
+  MCTS and SalmonPolicy add `info string share <move> <percent>`, since UCI has
+  no field for shares. `rust_extension()` loads the Rust build; one from before
+  the searches could report counts as not built, with a warning on stderr.
+- `Salmon.py` — thin entry point binding `run_uci_loop` to
+  `rust_minimax.bestMove` when built, else `minimax.bestMove`
+  (`SALMON_ENGINE=python` forces Python).
+- `book.py`, `tablebase.py` — opt-in for Salmon, so that matches measure the
+  search. `SALMON_BOOK=books/salmon_book.bin` (regenerate with
+  `tools/gen_book.py`); `SALMON_SYZYGY=<directory of .rtbw/.rtbz files>`, probed
+  at the root only.
+- `minimax.py` — the classical search: negamax with fail-soft alpha-beta and
+  principal variation search, iterative deepening within a time budget,
+  quiescence (with delta pruning and lazy evaluation), a transposition table
+  keyed by cozy's native `board.hash()` (at most `TT_LIMIT` positions; when full
+  it forgets the shallowest), and killer/history move ordering. Boards advance
+  by `copy.copy` + `play`.
+- `eval.py` — classical static evaluation: piece values per phase
+  (`phaseVals`), piece-square tables (separate endgame tables for pawns/kings),
+  passed pawns (`PAWN_TERMS`) and mobility (`PIECE_TERMS`). The search updates
+  material and tables incrementally (`state`/`update`/`evaluate`).
   `eval_board(board)` is White-relative (+ favors White).
+  `tools/fit_eval.py` fits the term weights to Salmon's own games.
 - `SalmonNNUE.py` — thin entry point; loads the net from `$SALMON_NNUE_NET`,
   else the current default version (`_DEFAULT_NET`), else fixed-seed random
   weights (bootable before training). Trained nets are versioned artifacts
   (`nets/salmon_nnue_vN.npz`, history in `nets/README.md`); bumping the
-  default is part of committing a new net.
+  default is part of committing a new net. `SALMON_NNUE_ENGINE=python` forces
+  the Python search.
 - `nnue/network.py` — 768-feature per-perspective encoding (piece x color x
   square, stm-mirrored), `[768,256]` shared-weight accumulator, 512-concat ->
   L1[512,32] -> sigmoid value head, plus a [512,4096] from-to policy head.
@@ -61,51 +87,75 @@ and all three are playable in the local web UI.
   incrementally on make-move (castling falls back to full recompute).
 - `nnue/mcts.py` — PUCT tree search: policy priors (`PRIOR_MODE`
   policy/heuristic/blend), value-head leaf evaluation, terminal caching,
-  2-fold path repetition seeded from game history, time- or sims-capped.
-- `rust/` — a Rust re-implementation of the NNUE inference + MCTS as a PyO3
-  extension (`salmon_nnue_rs`), mirroring `nnue/mcts.py` and
-  `nnue/network.py` semantics exactly (parity-tested). ~30x faster than the
-  Python search on this machine. `nnue/rust_engine.py` adapts it to the
-  `bestMove` contract; `SalmonNNUE.py` uses it when importable, else the
-  Python MCTS (`SALMON_NNUE_ENGINE=python` forces the fallback).
-  By default the L1/policy matmuls run int8-quantized (u8 activations x i8
-  weights, per-row scales, AVX2 `maddubs` with runtime detection and an
-  equal-result scalar fallback) for ~25-30% more sims/s; the accumulator and
-  its incremental updates stay f32, so only eval is approximate (~1/127
-  steps). `SALMON_NNUE_QUANT=0` forces exact-f32 inference (used by the
-  parity tests via `make_engine(net, quant=False)` and for A/B runs).
-  The engine also keeps its search tree across moves by default: after each
-  search it retains the played child's subtree (stats only — per-node
-  boards/accumulators are stripped and rematerialize lazily — capped at 1M
-  nodes, else dropped), and when the next `go` position matches one opponent
-  reply, that subtree is promoted to the root instead of starting cold; any
-  other position misses and searches fresh. `SALMON_NNUE_TREE_REUSE=0`
-  disables it (the stateless tests pass `tree_reuse=False`).
+  draws by repetition on the path, time- or sims-capped.
+- `SalmonNNUEPure.py` / `nnue/alphabeta.py` — thin entry point and Python
+  search. The search mirrors `minimax.py` (shared constants/helpers imported
+  from it, own TT/killer/history state; no principal variation search or lazy
+  evaluation) but evaluates leaves with `Net.eval_cp` (side-to-move relative, so
+  no `_sign`) and threads an `Accumulator` down the tree. Uses the same net
+  loading as SalmonNNUE (`SalmonNNUE._load_net`).
+  `SALMON_NNUE_PURE_ENGINE=python` forces the Python search.
+  `SALMON_NNUE_PURE_POLICY=1` (off by default, Python only) ranks quiet moves by
+  the policy head: ~5-8% fewer nodes, no demonstrated strength gain (+33 Elo,
+  95% CI -18 to +85, 96 games).
 - `nnue/training/gen_data.py` — parallel, resumable Stockfish labeling of
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
-- `SalmonNNUEPure.py` / `nnue/alphabeta.py` — thin entry point binding
-  `run_uci_loop` to `alphabeta.bestMove`; the search mirrors `minimax.py`
-  (shared constants/helpers imported from it, own TT/killer/history state)
-  but evaluates leaves with `Net.eval_cp` (side-to-move relative, so no
-  `_sign`) and threads an `Accumulator` down the tree. Uses the same net
-  loading as SalmonNNUE (`SalmonNNUE._load_net`).
 - `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
   no build step) web app driving the engines over UCI as subprocesses
-  (`UI/uci_client.py`). Hash-routed Lobby / Play / Lab tabs; the Lobby picks
-  one opponent (Salmon, SalmonNNUE or SalmonNNUEPure) and your colour; "Watch them fight" is always Salmon vs SalmonNNUE. The server
-  keeps the `python-chess` game (per-ply SAN/material/eval swings, result
-  reasons) and converts via FEN when calling `eval_board`.
+  (`UI/uci_client.py`, which sends each engine the game's start position plus
+  the moves played). Hash-routed Lobby / Play / Lab tabs; the Lobby picks one
+  opponent (from `UI/engines.json`) and your colour, and "Watch them fight" lets
+  you pick both engines. The Lab shows the bot's live thinking from
+  `GET /api/thinking`. The server keeps the `python-chess` game (per-ply
+  SAN/material/eval swings, result reasons) and converts via FEN when calling
+  `eval_board`.
+
+### The Rust extension (`rust/`)
+
+One PyO3 extension, `salmon_nnue_rs`, holds the Rust version of every search.
+**It mirrors the Python exactly** (parity-tested: same moves, scores and node
+counts), so change both together.
+
+- `rust/src/ab.rs` — the alpha-beta shared by Salmon and SalmonNNUEPure, over an
+  `Evaluator` trait. `rust/src/classic.rs` is Salmon's evaluation (`eval.py`).
+  Adapters: `rust_minimax.py`, `nnue/rust_alphabeta.py`.
+- `rust/src/mcts.rs` — the MCTS (`nnue/mcts.py`). It makes the same decisions
+  but stores less: a node gets its children on its second visit and keeps its
+  board/accumulator from its eighth, and a tree that reaches 20M nodes is pruned
+  to its well-visited part. Adapter: `nnue/rust_engine.py`.
+- `rust/src/net.rs` — NNUE inference (`nnue/network.py`), with an x86 fast path
+  chosen at run time and a portable equivalent, so no `target-cpu=native` is
+  needed. By default the L1/policy matmuls run int8-quantized (u8 activations x
+  i8 weights, per-row scales); the accumulator stays f32, so only eval is
+  approximate (~1/127 steps). `SALMON_NNUE_QUANT=0` forces exact f32 (the parity
+  tests use `make_engine(net, quant=False)`). It refuses a net with non-finite
+  weights, or feature-transformer weights or biases above 1e6: the int8 input
+  conversion is unchecked and relies on that.
+- **Tree reuse:** after each search SalmonNNUE keeps the played child's subtree
+  (stats only, at most 1M nodes) and promotes it to the root when the next `go`
+  position matches one opponent reply; any other position searches fresh.
+  `SALMON_NNUE_TREE_REUSE=0` disables it (the stateless tests pass
+  `tree_reuse=False`).
 
 ## Conventions
 
-- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`, used by SalmonNNUEPure, and the MCTS value), which is already side-to-move relative, so SalmonNNUEPure's negamax uses it without `_sign`. The searches convert to the
-  side-to-move convention (negamax `_sign`, MCTS value flip) internally.
+- Evaluation is White-relative (absolute), except the NNUE value head (`Net.eval_cp`,
+  used by SalmonNNUEPure, and the MCTS value), which is already side-to-move
+  relative, so SalmonNNUEPure's negamax uses it without `_sign`. The searches
+  convert to the side-to-move convention (negamax `_sign`, MCTS value flip)
+  internally. `info` lines report scores from the side to move's view.
 - Classical search pruning comes in two kinds: alpha-beta and quiescence
-  cutoffs are *exact* (value-preserving); delta pruning is *heuristic*
-  (lossy). Search functions take a `delta` flag — pass `delta=False` for an
-  exact, value-preserving search.
+  cutoffs are *exact* (value-preserving); delta pruning and lazy evaluation
+  (skipping the positional terms when they can't matter, `LAZY_MARGIN`) are
+  *heuristic* (lossy). Search functions take a `delta` flag — pass
+  `delta=False` to turn both off for an exact, value-preserving search.
+- A position counts as a draw at its second occurrence on the search path, but
+  positions from the game only once they have occurred twice
+  (`common.repeated_positions`), so returning to a once-played position is
+  searched normally.
+- Reporting (`info`) must never change a search or cost it the move.
 - MCTS values are in [-1,1] from the perspective of the player to move at
   the parent; the net's sigmoid value maps via `q = 2v - 1`.
 - Comments use `#comment` (no leading space) to match the existing style.
@@ -124,6 +174,7 @@ Run an engine directly (speaks UCI on stdin/stdout):
 python3 Salmon.py
 python3 SalmonNNUE.py
 python3 SalmonNNUEPure.py
+python3 SalmonPolicy.py
 ```
 
 Run the web UI (the Lobby picks your opponent and colour):
@@ -135,21 +186,29 @@ python3 UI/server.py
 Run the test suites (plain Python, also pytest-compatible):
 
 ```
-python3 test_perft.py     # move-gen correctness (perft + vs python-chess)
+python3 test_perft.py           # move-gen correctness (perft + vs python-chess)
 python3 test_eval.py
 python3 test_minimax.py
-python3 test_nnue.py      # feature/accumulator/inference guards
+python3 test_nnue.py            # feature/accumulator/inference guards
 python3 test_mcts.py
-python3 test_alphabeta.py  # NNUE alpha-beta (SalmonNNUEPure) vs un-pruned reference
-python3 test_uci.py       # UCI smoke test of all three entry points
-python3 test_rust_engine.py  # Rust<->Python parity (skips if not built)
-python3 test_gauntlet.py     # gauntlet rating math + shortfall detection
-python3 test_ci_matrix.py    # CI: changed paths -> engines + job matrix
-python3 test_ci_report.py    # CI: PR report rendering + pass/fail
-python3 test_ui_server.py    # web UI server (fake UCI client, no engines)
+python3 test_alphabeta.py       # NNUE alpha-beta (SalmonNNUEPure) vs un-pruned reference
+python3 test_policy.py          # SalmonPolicy: legal, highest-logit move
+python3 test_book.py            # Salmon's opening book
+python3 test_tablebase.py       # Salmon's Syzygy probing
+python3 test_info.py            # live search info lines; reporting never changes a search
+python3 test_uci.py             # UCI smoke test of all four entry points
+python3 test_rust_engine.py     # Rust<->Python parity: net + MCTS (skips if not built)
+python3 test_rust_alphabeta.py  # Rust<->Python parity: SalmonNNUEPure (skips if not built)
+python3 test_rust_minimax.py    # Rust<->Python parity: Salmon (skips if not built)
+python3 test_gauntlet.py        # gauntlet: rating, PGNs, openings, resume, workers
+python3 test_ci_matrix.py       # CI: changed paths -> engines + job matrix
+python3 test_ci_bench.py        # CI: benchmark positions + signature
+python3 test_ci_report.py       # CI: PR report rendering + pass/fail
+python3 test_ci_workflow.py     # CI: step shell vs stub tools (needs bash, jq)
+python3 test_ui_server.py       # web UI server (fake UCI client, no engines)
 ```
 
-Benchmarks: `bench_speed.py` (alpha-beta nps), `bench_mcts.py` (MCTS sims/s,
+Benchmarks: `bench_speed.py` (the Python Salmon's nps), `bench_mcts.py` (MCTS sims/s,
 Python vs Rust when built).
 
 ### CI
@@ -157,15 +216,17 @@ Python vs Rust when built).
 `.github/workflows/engine-ci.yml` runs on every PR to `main` (GitHub-hosted
 Linux runners):
 
-- `tests` — every `test_*.py`, with the Rust extension built (its import is
-  asserted, so the parity tests really run).
+- `tests` — every `test_*.py`, with the Rust extension built and CPU torch
+  installed (both imports are asserted, so the parity tests really run).
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
-  `gauntlet.py`, `ci/**`, `requirements.txt` and the workflow touch all three;
-  SalmonNNUEPure also reruns when `minimax.py`, `eval.py`, `SalmonNNUE.py`,
-  `nnue/network.py` or `nets/**` change, since it borrows from them): a
+  `gauntlet.py`, `openings.txt`, `ci/**`, `requirements.txt`, `common.py`,
+  `rust/**` and the workflow touch all three; SalmonNNUEPure also reruns when
+  `minimax.py`, `eval.py`, `SalmonNNUE.py`, `nnue/network.py` or `nets/**`
+  change, since it borrows from them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
-  benchmark of both trees (`ci/bench.py`). The harness always comes from the
-  PR; only the engine under test is checked out at the other ref.
+  benchmark of both trees (`ci/bench.py`, six positions). The harness always
+  comes from the PR; only the engine under test is checked out at the other ref.
+  A PR is compared with the `main` it is merged into.
 - `report` — renders `ci/report.py` into one PR comment (edited in place on
   each push) and the run summary: Elo vs Stockfish for PR and `main`, speed,
   and whether the fixed-depth/fixed-sims search signature changed.
@@ -175,30 +236,29 @@ games, missing bench data or failed jobs — never on a low rating; reading the
 numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
 bench and `report` passes quickly. A PR touching all three engines runs 18
 gauntlet jobs, which with `tests` and `bench` is exactly GitHub's limit of 20
-concurrent jobs, so a fourth engine would queue. Every engine plays at 1 s/move
-(Stockfish 0.3 s), one game per physical core: Salmon's usual fixed depth 6 takes ~15 s
-a middlegame move, so ~5x fewer games would fit in the ~1 hour budget. The
-catch: Salmon's CI rating is not on the `nets/README.md` depth-6 scale — read
-it against the `main` baseline in the same report. Rerun from the Actions tab
+concurrent jobs, so a fourth engine would queue. Each job plays 40 games and
+takes 20-30 minutes (up to ~50 on a slow runner). Every engine plays at
+1 s/move (Stockfish 0.3 s), one game per physical core, against the same three
+Stockfish levels (`ANCHORS` in `ci/matrix.py`), so the engines' ratings are
+comparable. Rerun from the Actions tab
 (re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`;
 dispatch runs post no PR comment, only the run summary). Speed is 3 reps per
 tree, alternating PR/`main`, reported as median (min–max). `ci/bench.py`
 imports engine internals, so a PR that changes that API may not bench on
 `main`: that shows as "n/a (bench incompatible)" and does not fail `report`.
 
-### Building the Rust engine (optional, speeds up SalmonNNUE ~30x)
+### Building the Rust extension (optional, much stronger engines)
+
+With a [Rust toolchain](https://rustup.rs) installed:
 
 ```
-pip install maturin
-cd rust && maturin build --release
-pip install target/wheels/salmon_nnue_rs-*.whl
+pip install ./rust
 ```
 
-(`maturin develop` needs a virtualenv; `build` + `pip install` works without
-one.) Binaries are gitignored — the engine falls back to pure Python when the
-extension is absent, so building is never required. The default release build
-is portable; the dot products are hand-vectorized (8 accumulator lanes) so no
-`target-cpu=native` is needed.
+Run it again whenever `rust/` changes: an outdated build makes the parity tests
+fail, or keeps playing the old search. If several checkouts share a cargo target
+directory, `touch rust/src/*.rs` before building, or cargo may reuse another
+checkout's build. Binaries are gitignored, and building is never required.
 
 ### Training the NNUE net
 
@@ -212,7 +272,10 @@ python3 -m nnue.training.train --epochs 20     # exports nets/salmon_nnue_dev.np
 ```
 
 Strength: `GAUNTLET_ENGINE=SalmonNNUE.py python3 gauntlet.py` (vs Stockfish
-UCI_Elo anchors) and `python3 gauntlet.py h2h 20` (Salmon vs SalmonNNUE).
+UCI_Elo anchors) and `python3 gauntlet.py h2h 20` (Salmon vs SalmonNNUE, or any
+two with `H2H_A`/`H2H_B`). Games start from the 50 openings in `openings.txt`,
+each with either colour, and each is saved as PGN in `<results name>-pgn/` beside
+the JSONL results (in CI, inside the gauntlet artifacts).
 Keep the machine awake for unattended runs: if it sleeps mid-game, the UCI
 driver's timer expires across the sleep and the game dies with a spurious
 `TimeoutError` on resume (hold `SetThreadExecutionState(ES_CONTINUOUS |
@@ -241,69 +304,37 @@ only if it beats the current default, as the next `nets/salmon_nnue_vN.npz`
 
 Deferred follow-ups, roughly by impact per effort:
 
-### Classical engine performance (the Python search loop is the bottleneck)
-- **Read terminals off the move list** instead of calling `status()` per node.
-  cozy's `status()` runs its own move generation to detect checkmate/stalemate,
-  roughly doubling movegen per node. Generate moves once; an empty list plus
-  `checkers()` distinguishes mate from stalemate. Likely the biggest easy win.
-- **Re-add incremental evaluation** on the cozy board (`eval_board` is
-  recomputed at every leaf).
-- **Compiled full-search rewrite** (Cython, or Rust + PyO3 on top of
-  cozy/shakmaty) — the order-of-magnitude option.
-
 ### SalmonNNUE
-- **Leaf batching + virtual loss** in MCTS (amortize net calls). With int8
-  inference and tree reuse landed, per-sim cost is now mostly board/search
-  work (movegen, terminal checks, arena), so search-side wins matter more
-  than further eval speed.
-- **Bigger training run** (more positions, higher label depth) and net-size
+- **Bigger training run** (#25: more positions, higher label depth) and net-size
   experiments; measure each net with the gauntlet before committing it.
-- **Underpromotion policy cells** (promotions currently share one from-to
+- **Underpromotion policy cells** (#26; promotions currently share one from-to
   cell) and Dirichlet noise if self-play training is ever added.
+- Tried and dropped: leaf batching. The L1 matmul gains nothing per item, and
+  sharing policy rows could save ~3% at most.
 
 ### SalmonNNUEPure
-- **Rust port of the alpha-beta search** reusing `rust/src/net.rs` int8
-  inference + accumulator, the order-of-magnitude speedup; makes h2h
-  against the Rust SalmonNNUE fair.
-- **Value-only net trained for alpha-beta** (no policy head; deeper labels
+- **Value-only net trained for alpha-beta** (#28: no policy head; deeper labels
   or a WDL-blended target).
-- **Policy-only player** (top policy move, no search), ~10 lines; shows
-  what the policy head knows alone.
-- **Policy-head move ordering** in alpha-beta (no longer "pure", but
-  measures how much of MCTS's edge is the priors).
 
-### Evaluation & search features (classical engine strength)
-- Richer evaluation: king safety, pawn structure, mobility, passed pawns.
-- Principal-variation / aspiration windows.
-- Opening book; endgame tablebases.
-
-### Correctness refinements (minor)
-- `insufficient_material` (common.py) is simplified: it does not catch
-  same-colored-bishop (KBvKB) draws or KNN nuances python-chess handles.
-- Repetition is a 2-fold-in-search heuristic (seeded from game history) in
-  all three engines rather than strict threefold.
-
-### Web UI
-- **Stream the bots' search over UCI `info` lines** so the UI's Lab tab can
-  show live engine thinking. Today all three engines print only `bestmove`
-  (`common.run_uci_loop`), and the UI's eval is the separate classical
-  `eval_board`, not the bot's own opinion. Emit `info depth/score/nodes/nps/pv`
-  from `minimax.py` and `nnue/alphabeta.py`, and for SalmonNNUE per-candidate visit shares (Python
-  `nnue/mcts.py` and the Rust engine, kept parity-tested); then read them in
-  `UI/uci_client.py` and show them in the Lab ("bot is considering Nxe5 62%",
-  sims/s, best line).
+### Salmon
+- **A joint refit of all evaluation weights**, piece-square tables included. With
+  the tables as they are, pawn structure (-19 Elo) and king safety (-8) didn't
+  help.
+- Tried and dropped: reading mate/stalemate off the move list instead of calling
+  `status()`, which takes ~5% of the time of generating the moves.
 
 ### New engines
-- **A drawing engine that out-draws Drawfish** — a third engine tuned to
+- **A drawing engine that out-draws Drawfish** (#31) — an engine tuned to
   steer games toward draws (for example, a contempt that rewards draws,
   and eval/search biased toward simplification, fortresses and repetition),
-  measured by draw rate against Drawfish.
+  measured by draw rate against Drawfish. Proposal:
+  `docs/superpowers/specs/2026-12-27-drawing-engine-proposal.md`.
 
 ### CI
-- **Move the CI gauntlet and bench to a self-hosted homelab runner** once the
-  homelab exists (more cores, stable hardware, numbers comparable across runs
+- **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
+  the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to
   same-repo PRs, never forks
   (`github.event.pull_request.head.repo.full_name == github.repository`); keep
-  the machine awake during runs; keep one game per core for SalmonNNUE; run
-  the bench after the gauntlet, never at the same time.
+  the machine awake during runs; keep one game per core; run the bench after the
+  gauntlet, never at the same time.
