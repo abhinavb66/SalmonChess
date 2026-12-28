@@ -46,8 +46,9 @@ def test_matrix_shape():
     m = matrix.gauntlet_matrix(["salmon", "nnue"])
     assert len(m) == 12
     assert {"engine": "salmon", "ref": "base", "anchor": 2000, "script": "Salmon.py"} in m
-    assert {"engine": "pure", "ref": "pr", "anchor": 2000, "script": "SalmonNNUEPure.py"} \
-        in matrix.gauntlet_matrix(["pure"])
+    #in Rust it plays about as well as SalmonNNUE, so it meets the same opponents
+    assert [j["anchor"] for j in matrix.gauntlet_matrix(["pure"]) if j["ref"] == "pr"] == [2100, 2300, 2500]
+    assert all(j["script"] == "SalmonNNUEPure.py" for j in matrix.gauntlet_matrix(["pure"]))
     assert matrix.gauntlet_matrix([]) == []
 
 def test_cli_prints_outputs_for_a_diff():

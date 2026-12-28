@@ -12,10 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  #base engine ref; `changes` resolves it to a SHA for every later job
-  BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
-
 defaults:
   run:
     shell: bash  #explicit bash adds -o pipefail
@@ -36,9 +32,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - id: m
+      - name: Compare with main
+        id: m
         run: |
-          base=$(git rev-parse "$BASE")
+          #a PR is checked out as its merge into main, whose first parent is that
+          #main (pull_request.base.sha can be older); a dispatch run is the branch itself
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then base=HEAD^1; else base=origin/main; fi
+          base=$(git rev-parse "$base")
           echo "base=$base" >> "$GITHUB_OUTPUT"
           git diff --name-only "$base"...HEAD | python ci/matrix.py >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
