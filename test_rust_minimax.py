@@ -156,13 +156,30 @@ def test_incremental_eval():
             assert got == want, f"{start} {moves}: rust {got} != python {want}"
 
 
+#The same pawns and king with the queens, rooks and some minor pieces gone:
+#random games hardly ever trade down far enough to reach the endgame weights.
+def _thinned(board, rng):
+    thin = chess.Board(board.fen())
+    for square, piece in thin.piece_map().items():
+        if piece.piece_type in (chess.QUEEN, chess.ROOK) or (
+                piece.piece_type in (chess.KNIGHT, chess.BISHOP) and rng.random() < 0.5):
+            thin.remove_piece_at(square)
+    thin.castling_rights, thin.ep_square = 0, None
+    return cc.Board.from_fen(thin.fen()) if thin.is_valid() else None
+
+
 #The positional terms depend on whole structures, which the placements above do
 #not build.
 def test_eval_on_random_positions():
     if not rust_minimax.AVAILABLE:
         return _skip()
+    rng, endgames = random.Random(5), 0
     for board, _ in _random_positions(2000, seed=2):
-        _check_eval(board)
+        for position in (board, _thinned(board, rng)):
+            if position is not None:
+                _check_eval(position)
+                endgames += eval.endGame(position)
+    assert endgames > 500, f"only {endgames} endgame positions"
 
 
 def test_search_parity():
