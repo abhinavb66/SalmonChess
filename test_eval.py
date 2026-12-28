@@ -102,6 +102,22 @@ def test_passed_pawn_features():
         assert eval.passed_pawns(cc.Board.from_fen(fen)) == expected, fen
 
 
+#Guard: squares each knight, bishop, rook and queen attacks, less its own men's
+#and those enemy pawns cover, counted from a typical 4, 6, 7 and 13.
+def test_mobility_features():
+    cases = [
+        (cc.Board().fen(), (0, 0, 0, 0)),
+        ("7k/8/8/8/3N4/8/8/K7 w - - 0 1", (4, 0, 0, 0)),             #all 8 squares
+        ("7k/3p4/8/8/3N4/8/8/K7 w - - 0 1", (2, 0, 0, 0)),          #d7 pawn covers c6, e6
+        ("7k/8/8/8/8/8/8/KN6 w - - 0 1", (-1, 0, 0, 0)),             #three squares from b1
+        ("6k1/8/8/8/3B4/8/8/K7 w - - 0 1", (0, 6, 0, 0)),            #12: its own king has a1
+        ("7k/8/8/8/3r4/8/8/K7 w - - 0 1", (0, 0, -7, 0)),            #Black's counts against
+        ("6k1/8/8/8/3Q4/8/8/K7 w - - 0 1", (0, 0, 0, 13)),
+    ]
+    for fen, expected in cases:
+        assert eval.mobility(cc.Board.from_fen(fen)) == expected, fen
+
+
 def _mirrored(board):
     placement, turn = board.fen().split()[:2]
     flipped = "/".join(rank.swapcase() for rank in placement.split("/")[::-1])

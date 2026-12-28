@@ -4,7 +4,9 @@
 //White reads them. New evaluation terms go here and in eval.py: a term's count
 //function and weights join `positional`.
 
-use cozy_chess::{BitBoard, Board, Color, Move, Piece};
+use cozy_chess::{
+    get_bishop_moves, get_knight_moves, get_rook_moves, BitBoard, Board, Color, Move, Piece, Square,
+};
 
 use crate::ab::{piece_value, Evaluator};
 
@@ -149,8 +151,47 @@ fn passed_pawns(board: &Board) -> [i32; 6] {
     counts
 }
 
+//Every square a colour's pawns attack.
+fn pawn_attacks(pawns: u64, color: Color) -> u64 {
+    let (west, east) = (pawns & !file_mask(0), pawns & !file_mask(7));
+    match color {
+        Color::White => west << 7 | east << 9,
+        Color::Black => west >> 9 | east >> 7,
+    }
+}
+
+fn attacks(piece: Piece, sq: Square, blockers: BitBoard) -> u64 {
+    match piece {
+        Piece::Knight => get_knight_moves(sq).0,
+        Piece::Bishop => get_bishop_moves(sq, blockers).0,
+        Piece::Rook => get_rook_moves(sq, blockers).0,
+        _ => get_bishop_moves(sq, blockers).0 | get_rook_moves(sq, blockers).0,
+    }
+}
+
+//eval.mobility
+fn mobility(board: &Board) -> [i32; 4] {
+    let blockers = board.occupied();
+    let mut counts = [0; 4];
+    for (color, sign) in [(Color::White, 1), (Color::Black, -1)] {
+        let enemy_pawns = pieces(board, !color, Piece::Pawn).0;
+        let free = !(board.colors(color).0 | pawn_attacks(enemy_pawns, !color));
+        let kinds = [(Piece::Knight, 4), (Piece::Bishop, 6), (Piece::Rook, 7), (Piece::Queen, 13)];
+        for (i, (piece, typical)) in kinds.into_iter().enumerate() {
+            for sq in pieces(board, color, piece) {
+                let n = (attacks(piece, sq, blockers) & free).count_ones() as i32;
+                counts[i] += sign * (n - typical);
+            }
+        }
+    }
+    counts
+}
+
 const PASSED_MID: [i32; 6] = [-11, -18, -13, 2, 39, 40];
 const PASSED_END: [i32; 6] = [22, 13, 22, 40, 74, 74];
+
+const MOBILITY_MID: [i32; 4] = [-3, 3, 6, 2];
+const MOBILITY_END: [i32; 4] = [-16, 2, 4, -6];
 
 fn weigh<const N: usize>(score: &mut (i32, i32), counts: [i32; N], mid: &[i32; N], end: &[i32; N]) {
     for i in 0..N {
@@ -163,6 +204,7 @@ fn weigh<const N: usize>(score: &mut (i32, i32), counts: [i32; N], mid: &[i32; N
 fn positional(board: &Board) -> (i32, i32) {
     let mut score = (0, 0);
     weigh(&mut score, passed_pawns(board), &PASSED_MID, &PASSED_END);
+    weigh(&mut score, mobility(board), &MOBILITY_MID, &MOBILITY_END);
     score
 }
 

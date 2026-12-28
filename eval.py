@@ -206,9 +206,43 @@ def passed_pawns(board):
                 counts[(s // 8 if side == 0 else 7 - s // 8) - 1] += sign
     return tuple(counts)
 
+_NOT_A = ~_FILES[0] & (1 << 64) - 1
+_NOT_H = ~_FILES[7] & (1 << 64) - 1
+
+#Every square a colour's pawns attack.
+def _pawn_attacks(pawns, side):
+    if side == 0:
+        return (pawns & _NOT_A) << 7 | (pawns & _NOT_H) << 9
+    return (pawns & _NOT_A) >> 9 | (pawns & _NOT_H) >> 7
+
+def _attacks(piece, sq, blockers):
+    if piece == cc.Piece.Knight:
+        return int(cc.get_knight_moves(sq))
+    if piece == cc.Piece.Bishop:
+        return int(cc.get_bishop_moves(sq, blockers))
+    if piece == cc.Piece.Rook:
+        return int(cc.get_rook_moves(sq, blockers))
+    return int(cc.get_bishop_moves(sq, blockers)) | int(cc.get_rook_moves(sq, blockers))
+
+_MOBILE = ((cc.Piece.Knight, 4), (cc.Piece.Bishop, 6), (cc.Piece.Rook, 7), (cc.Piece.Queen, 13))
+
+#Squares each kind of piece can use (not its own side's, not covered by an enemy
+#pawn) beyond a typical number for it.
+def mobility(board):
+    pawns = _pawns(board)
+    blockers = board.occupied()
+    counts = [0] * 4
+    for side, color, sign in ((0, cc.Color.White, 1), (1, cc.Color.Black, -1)):
+        free = ~(int(board.colors(color)) | _pawn_attacks(pawns[1 - side], 1 - side))
+        for i, (piece, typical) in enumerate(_MOBILE):
+            for sq in board.colored_pieces(color, piece):
+                counts[i] += sign * ((_attacks(piece, sq, blockers) & free).bit_count() - typical)
+    return tuple(counts)
+
 #(features, middlegame weights, endgame weights)
 TERMS = [
     (passed_pawns, (-11, -18, -13, 2, 39, 40), (22, 13, 22, 40, 74, 74)),
+    (mobility, (-3, 3, 6, 2), (-16, 2, 4, -6)),
 ]
 
 #terms that depend on the pawns alone are cached on them
