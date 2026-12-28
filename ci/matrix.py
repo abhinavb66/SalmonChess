@@ -4,7 +4,7 @@ import sys
 from fnmatch import fnmatch
 
 ENGINES = {
-    "salmon": {"script": "Salmon.py", "anchors": [1800, 2000, 2200]},
+    "salmon": {"script": "Salmon.py", "anchors": [2300, 2500, 2700]},
     "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
     "pure": {"script": "SalmonNNUEPure.py", "anchors": [2100, 2300, 2500]},
 }
@@ -15,7 +15,8 @@ GAMES_PER_JOB = 40
 
 _SHARED = ["gauntlet.py", "openings.txt", "requirements.txt", ".github/workflows/engine-ci.yml", "ci/*"]
 _PATHS = {
-    "salmon": ["Salmon.py", "minimax.py", "eval.py", "common.py", "book.py", "tablebase.py", "books/*"],
+    "salmon": ["Salmon.py", "minimax.py", "eval.py", "rust_minimax.py", "rust/*", "common.py",
+               "book.py", "tablebase.py", "books/*"],
     "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],
     #borrows minimax's search helpers, eval's piece values and SalmonNNUE's net loading
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",

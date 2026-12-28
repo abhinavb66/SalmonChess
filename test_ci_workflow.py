@@ -195,25 +195,26 @@ def test_torch_step_fails_unless_torch_imports():
                                     "--index-url https://download.pytorch.org/whl/cpu")
         assert r.returncode == import_status, r.stderr
 
-#SalmonNNUE and SalmonNNUEPure both search in Rust, so both gauntlet and bench
-#have to build the extension for either of them
-def test_gauntlet_builds_rust_for_both_nnue_engines():
+#Every engine searches in Rust, so no gauntlet or bench job may skip the build
+def test_rust_is_built_for_every_engine():
     with open(WORKFLOW, encoding="utf-8") as f:
-        text = f.read()
-    #the rust-cache step and the build step
-    assert text.count("if: matrix.engine == 'nnue' || matrix.engine == 'pure'\n") == 2
+        lines = [l.strip() for l in f.read().split("\n")]
+    conditions = [l for l in lines if l.startswith("if:") and ("matrix.engine" in l or "nnue" in l)]
+    assert conditions == []
 
-def test_bench_builds_rust_for_pure_alone():
+def test_bench_builds_rust_for_any_engine_alone():
     if SKIP:
         return
-    with tempfile.TemporaryDirectory() as d:
-        for sub in ("bin", "rust", "base/rust"):
-            os.makedirs(os.path.join(d, sub))
-        _stub(os.path.join(d, "bin", "python"), _FAKE_PYTHON)
-        r = _run_step("Benchmark PR and main", d, {"ENGINES": '["pure"]', "GITHUB_WORKSPACE": d})
-        assert r.returncode == 0, r.stderr
-        with open(os.path.join(d, "builds.log")) as f:
-            assert f.read().split() == ["rust", "base/rust"]
+    for engine in ("salmon", "nnue", "pure"):
+        with tempfile.TemporaryDirectory() as d:
+            for sub in ("bin", "rust", "base/rust"):
+                os.makedirs(os.path.join(d, sub))
+            _stub(os.path.join(d, "bin", "python"), _FAKE_PYTHON)
+            r = _run_step("Benchmark PR and main", d,
+                          {"ENGINES": json.dumps([engine]), "GITHUB_WORKSPACE": d})
+            assert r.returncode == 0, r.stderr
+            with open(os.path.join(d, "builds.log")) as f:
+                assert f.read().split() == ["rust", "base/rust"], engine
 
 #A PR's base.sha can be older than the main it is merged with for the run. Then
 #main's own newer commits would be measured, and reported, as the PR's.

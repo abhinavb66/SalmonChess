@@ -79,6 +79,24 @@ def test_pure_benchmarks_the_rust_search():
     finally:
         bench.REPS, bench.DEPTH, rust_alphabeta.AVAILABLE = old
 
+#So is Salmon
+def test_salmon_benchmarks_the_rust_search():
+    import rust_minimax
+    old = bench.REPS, bench.DEPTH, rust_minimax.AVAILABLE
+    bench.REPS, bench.DEPTH = 1, 2
+    try:
+        if old[2]:
+            assert bench.bench_salmon()["nodes"] > 0
+            assert rust_minimax.nodes > 0
+        rust_minimax.AVAILABLE = False
+        try:
+            bench.bench_salmon()
+        except SystemExit:
+            return
+        raise AssertionError("benchmarked without the Rust search")
+    finally:
+        bench.REPS, bench.DEPTH, rust_minimax.AVAILABLE = old
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

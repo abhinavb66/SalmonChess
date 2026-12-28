@@ -1,10 +1,11 @@
-//Rust hot loops for the NNUE engines, exposed to Python as the
-//`salmon_nnue_rs` extension module: PUCT MCTS for SalmonNNUE (mirrors
-//nnue/mcts.py) and alpha-beta for SalmonNNUEPure (mirrors nnue/alphabeta.py), over
-//shared inference (nnue/network.py). Semantics match exactly so the Python
-//behavioral tests transfer.
+//Rust hot loops for the engines, exposed to Python as the `salmon_nnue_rs`
+//extension module: PUCT MCTS for SalmonNNUE (mirrors nnue/mcts.py), and one
+//alpha-beta for Salmon (mirrors minimax.py and eval.py) and SalmonNNUEPure
+//(mirrors nnue/alphabeta.py), over NNUE inference (nnue/network.py). Semantics
+//match exactly so the Python behavioral tests transfer.
 
 mod ab;
+mod classic;
 mod mcts;
 mod net;
 mod uci;
@@ -16,6 +17,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use ab::Evaluator;
+use classic::Classic;
 use mcts::TreeCache;
 use net::{Accumulator, Net};
 
@@ -37,6 +39,53 @@ fn legal_moves_uci(fen: &str) -> PyResult<Vec<String>> {
         .into_iter()
         .map(|mv| uci::to_uci(&board, mv))
         .collect())
+}
+
+//Salmon's search (ab.rs over classic.rs). Returns (uci, score, nodes, depth)
+//for the deepest completed iteration. GIL released for the whole search.
+#[pyfunction]
+fn search_classic(
+    py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
+) -> PyResult<(String, i32, u64, u32)> {
+    let board = parse_board(fen)?;
+    let r = py.detach(|| ab::best_move(&Classic, &board, &history, max_depth, movetime_s, true));
+    Ok((r.best_uci, r.score, r.nodes, r.depth))
+}
+
+//Parity hook: minimax.negamax with a full window, as (score, nodes).
+#[pyfunction]
+fn classic_value(
+    py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool, use_tt: bool,
+) -> PyResult<(i32, u64)> {
+    let board = parse_board(fen)?;
+    Ok(py.detach(|| {
+        let mut search = ab::Search::new(&Classic, &history, delta, use_tt, true);
+        let score = search.value(&board, depth);
+        (score, search.nodes)
+    }))
+}
+
+//Parity hook: the White-relative evaluation after `moves`, carried
+//incrementally from `fen`.
+#[pyfunction]
+fn classic_eval(fen: &str, moves: Vec<String>) -> PyResult<i32> {
+    let mut board = parse_board(fen)?;
+    let mut state = Classic.root(&board);
+    for uci_str in moves {
+        let mv = find_move(&board, &uci_str)?;
+        let mut after = board.clone();
+        after.play_unchecked(mv);
+        state = Classic.child(&state, &board, mv, &after);
+        board = after;
+    }
+    Ok(state.score())
+}
+
+fn find_move(board: &Board, uci_str: &str) -> PyResult<cozy_chess::Move> {
+    uci::legal_moves(board)
+        .into_iter()
+        .find(|&m| uci::to_uci(board, m) == uci_str)
+        .ok_or_else(|| PyValueError::new_err(format!("illegal move {}", uci_str)))
 }
 
 #[pyclass(frozen)]
@@ -85,7 +134,7 @@ impl RustEngine {
         &self, py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
     ) -> PyResult<(String, i32, u64, u32)> {
         let board = parse_board(fen)?;
-        let r = py.detach(|| ab::best_move(&self.net, &board, &history, max_depth, movetime_s));
+        let r = py.detach(|| ab::best_move(&self.net, &board, &history, max_depth, movetime_s, false));
         Ok((r.best_uci, r.score, r.nodes, r.depth))
     }
 
@@ -96,7 +145,7 @@ impl RustEngine {
     ) -> PyResult<(i32, u64)> {
         let board = parse_board(fen)?;
         Ok(py.detach(|| {
-            let mut search = ab::Search::new(&self.net, &history, delta, use_tt);
+            let mut search = ab::Search::new(&self.net, &history, delta, use_tt, false);
             let score = search.value(&board, depth);
             (score, search.nodes)
         }))
@@ -171,9 +220,12 @@ impl RustEngine {
 
 #[pymodule]
 fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("__doc__", "Rust NNUE inference + MCTS for SalmonNNUE")?;
+    m.add("__doc__", "Rust searches and NNUE inference for the SalmonChess engines")?;
     m.add_function(wrap_pyfunction!(zobrist_hash, m)?)?;
     m.add_function(wrap_pyfunction!(legal_moves_uci, m)?)?;
+    m.add_function(wrap_pyfunction!(search_classic, m)?)?;
+    m.add_function(wrap_pyfunction!(classic_value, m)?)?;
+    m.add_function(wrap_pyfunction!(classic_eval, m)?)?;
     m.add_class::<RustEngine>()?;
     Ok(())
 }

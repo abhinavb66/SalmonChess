@@ -61,8 +61,10 @@ def bench_alphabeta(search, **kw):
 
 
 def bench_salmon():
-    import minimax
-    return bench_alphabeta(minimax)
+    import rust_minimax
+    if not rust_minimax.AVAILABLE:
+        sys.exit("salmon_nnue_rs has no search_classic; refusing to benchmark the Python fallback")
+    return bench_alphabeta(rust_minimax)
 
 
 def bench_pure():

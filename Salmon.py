@@ -9,17 +9,31 @@ import os
 import book
 import common
 import minimax
+import rust_minimax
 import tablebase
 
 VERSION = "0.1"
+
+
+#SALMON_ENGINE=python forces the pure-Python search (the Rust port in
+#rust/src/ is preferred when built).
+def _search_fn(env=os.environ):
+    if rust_minimax.AVAILABLE and env.get("SALMON_ENGINE") != "python":
+        return rust_minimax.bestMove
+    return minimax.bestMove
+
+
+_search = _search_fn()
 
 
 #Book and tablebases are opt-in, so matches measure the search by default.
 def bestMove(board, depth, time, history):
     move = (book.probe(board, os.environ.get("SALMON_BOOK"))
             or tablebase.probe(board, os.environ.get("SALMON_SYZYGY")))
-    return move or minimax.bestMove(board, depth=depth, time=time, history=history)
+    return move or _search(board, depth=depth, time=time, history=history)
 
 
 if __name__ == "__main__":
-    common.run_uci_loop("Salmon" + VERSION, "Abhinav Brahmarouthu", bestMove)
+    #no depth cap under a time control: the Rust search passes 10 within 1 s
+    common.run_uci_loop("Salmon" + VERSION, "Abhinav Brahmarouthu", bestMove,
+                        default_depth=64)
