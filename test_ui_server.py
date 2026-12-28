@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import chess
 
@@ -17,7 +18,7 @@ class FakeUCIClient:
     def __init__(self, cmd=None):
         self.cmd = cmd
 
-    def bestmove(self, board, movetime_ms=1000):
+    def bestmove(self, board, movetime_ms=1000, on_info=None):
         return sorted(m.uci() for m in board.legal_moves)[0]
 
     def quit(self):
@@ -354,6 +355,147 @@ def test_both_engines_in_a_match_see_the_whole_game():
     h = s["history"]
     assert white.positions() == ["position startpos", f"position startpos moves {h[0]} {h[1]}"]
     assert black.positions() == [f"position startpos moves {h[0]}"]
+
+
+def test_parse_info():
+    parse = uci_client.parse_info
+    assert parse("info depth 8 score cp -34 nodes 1200 nps 9000 time 133 pv e2e4 e7e5") == {
+        "depth": 8, "score": {"cp": -34}, "nodes": 1200, "nps": 9000, "time_ms": 133,
+        "pv": ["e2e4", "e7e5"]}
+    assert parse("info score mate -2 lowerbound nodes 5")["score"] == {"mate": -2}
+    assert parse("info string share e2e4 62.5 cp 12 share d2d4 20.0 mate 1 share g1f3 3.0") == {
+        "shares": [("e2e4", 62.5, {"cp": 12}), ("d2d4", 20.0, {"mate": 1}), ("g1f3", 3.0, None)]}
+    #anything else an engine might print is ignored, not an error
+    for line in ("info string no net at x", "info string share e2e4", "info depth x",
+                 "info", "info score cp", "id name Salmon"):
+        assert parse(line) in (None, {}), line
+
+
+FAKE_ENGINE = """
+import sys, time
+for line in sys.stdin:
+    word = line.split()[0]
+    if word == "uci": print("uciok", flush=True)
+    elif word == "isready": print("readyok", flush=True)
+    elif word == "go":
+        print("info depth 1 score cp 5 nodes 20 pv e2e4", flush=True)
+        print("info depth garbage", flush=True)
+        time.sleep(0.6)
+        print("info depth 2 score cp 9 nodes 90 pv d2d4 d7d5", flush=True)
+        print("bestmove d2d4", flush=True)
+    elif word == "quit": break
+"""
+
+
+def test_client_delivers_info_as_it_arrives():
+    engine = uci_client.UCIClient(cmd=[sys.executable, "-u", "-c", FAKE_ENGINE])
+    try:
+        got = []
+        move = engine.bestmove(chess.Board(), movetime_ms=100,
+                               on_info=lambda i: got.append((time.monotonic(), i)))
+        done = time.monotonic()
+        assert move == "d2d4" and [i["depth"] for _, i in got] == [1, 2], got
+        assert done - got[0][0] > 0.4, "the first report arrived only with the move"
+
+        def broken(info):
+            raise RuntimeError("boom")
+
+        assert engine.bestmove(chess.Board(), movetime_ms=100, on_info=broken) == "d2d4"
+        assert engine.bestmove(chess.Board(), movetime_ms=100) == "d2d4" and len(got) == 2
+    finally:
+        engine.quit()
+
+
+#A fake that reports like an engine, and notes what /api/thinking says meanwhile
+class ThinkingClient(FakeUCIClient):
+    reports, during = [], []
+
+    def bestmove(self, board, movetime_ms=1000, on_info=None):
+        ThinkingClient.during.append(server.app.test_client().get("/api/thinking").get_json())
+        for report in ThinkingClient.reports:
+            on_info(uci_client.parse_info(report))
+            ThinkingClient.during.append(server.app.test_client().get("/api/thinking").get_json())
+        return "g1f3"
+
+
+def test_thinking_is_shown_live_in_san_and_kept_after_the_move():
+    server.UCIClient = ThinkingClient
+    try:
+        ThinkingClient.during = []
+        c = client()
+        c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "b",
+                                      "engine_white_id": "salmon"})
+        assert c.get("/api/thinking").get_json() is None
+        ThinkingClient.reports = ["info depth 1 score cp 10 nodes 30 nps 1000 time 30 pv b1c3",
+                                  "info depth 2 score cp -25 nodes 90 nps 2000 time 45 pv g1f3 e7e5 f3e5"]
+        c.post("/api/engine_move")
+        t = c.get("/api/thinking").get_json()
+    finally:
+        server.UCIClient = FakeUCIClient
+    start, first, second = ThinkingClient.during
+    assert start["active"] and start["pv"] == [] and start["kind"] is None
+    assert first["active"] and first["pv"] == ["Nc3"] and first["score"] == {"cp": 10}
+    assert second["pv"] == ["Nf3", "e5", "Nxe5"] and second["kind"] == "depth"
+    assert second["depth"] == 2 and second["nodes"] == 90 and second["nps"] == 2000
+    #changes of mind, newest first
+    assert second["candidates"] == [{"san": "Nf3", "depth": 2, "score": {"cp": -25}},
+                                    {"san": "Nc3", "depth": 1, "score": {"cp": 10}}]
+    assert not t["active"] and t["move"] == "Nf3" and t["pv"] == second["pv"]
+    assert t["ply"] == 0 and t["color"] == "w" and t["engine_id"] == "salmon"
+    assert t["move_number"] == 1 and not t["only_move"] and t["id"] == start["id"]
+
+
+def test_thinking_shares_and_policy():
+    for reports, kind, candidates in (
+            (["info depth 3 score cp 30 nodes 800 nps 4000 time 200 pv g1f3 b8c6",
+              "info string share g1f3 62.0 cp 30 share e2e4 20.0 cp -4 share a1a8 1.0"], "tree",
+             [{"san": "Nf3", "share": 62.0, "score": {"cp": 30}},
+              {"san": "e4", "share": 20.0, "score": {"cp": -4}}]),
+            (["info nodes 1 nps 500 time 2 pv g1f3", "info string share g1f3 70.0 share e2e4 9.5"],
+             "policy", [{"san": "Nf3", "share": 70.0, "score": None},
+                        {"san": "e4", "share": 9.5, "score": None}])):
+        server.UCIClient = ThinkingClient
+        try:
+            ThinkingClient.reports, ThinkingClient.during = reports, []
+            c = client()
+            c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "b",
+                                          "engine_white_id": "salmon"})
+            c.post("/api/engine_move")
+            t = c.get("/api/thinking").get_json()
+        finally:
+            server.UCIClient = FakeUCIClient
+        #a move that is not legal here is left out rather than breaking the panel
+        assert t["kind"] == kind and t["candidates"] == candidates, t
+
+
+def test_thinking_is_cleared_by_undo_and_new_game():
+    c = client()
+    setup = {"mode": "human_vs_engine", "human_color": "w", "engine_black_id": "salmon"}
+    c.post("/api/new_game", json=setup)
+    for restart in (lambda: c.post("/api/undo"), lambda: c.post("/api/new_game", json=setup)):
+        c.post("/api/move", json={"uci": "e2e4"})
+        c.post("/api/engine_move")
+        t = c.get("/api/thinking").get_json()
+        #an engine that reports nothing (a book move) still says what it played
+        assert t["move"] and t["kind"] is None and not t["active"], t
+        restart()
+        assert c.get("/api/thinking").get_json() is None
+
+
+def test_thinking_stops_when_the_engine_fails():
+    class Failing(FakeUCIClient):
+        def bestmove(self, board, movetime_ms=1000, on_info=None):
+            raise TimeoutError("gone")
+
+    server.UCIClient = Failing
+    try:
+        c = client()
+        c.post("/api/new_game", json={"mode": "human_vs_engine", "human_color": "b",
+                                      "engine_white_id": "salmon"})
+        assert c.post("/api/engine_move").status_code == 500
+        assert c.get("/api/thinking").get_json() is None
+    finally:
+        server.UCIClient = FakeUCIClient
 
 
 if __name__ == "__main__":

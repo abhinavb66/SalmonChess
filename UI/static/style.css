@@ -93,6 +93,13 @@ aside>.btn{flex:0 0 auto}
 .graph .white-side{fill:var(--text);fill-opacity:.03}.graph .zero{stroke:var(--line)}
 .graph .evals{fill:none;stroke:var(--salmon);stroke-width:2.5}.graph .swing{fill:var(--bad)}.graph .here{fill:var(--text)}
 .graph .pt{fill:transparent;cursor:pointer}
+.think{display:flex;flex-direction:column;gap:8px;min-height:92px;overflow-wrap:anywhere}.think[hidden]{display:none}
+.think .say{font-size:17px}.think .say strong{color:var(--salmon)}.think .verdict{font-size:14px;color:var(--muted)}
+.cands{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+.cands td{padding:4px 8px 4px 0;border-top:1px solid var(--line)}.cands td:first-child{width:5.5em}.cands td:last-child{width:6.5em;text-align:right;padding-right:0;white-space:nowrap}
+.cands .top td:first-child{color:var(--salmon);font-weight:600}.cands .why{color:var(--muted);font-size:12px}
+.cands .bar i{display:block;height:6px;border-radius:3px;background:var(--salmon)}
+.pvline{font-size:14px;line-height:1.5}
 .swings{width:100%;border-collapse:collapse}
 .swings td{padding:6px 8px;font-size:14px;border-top:1px solid var(--line)}
 .swings tr[data-ply]{cursor:pointer}.swings tr[data-ply]:hover td{background:var(--salmon-dim)}
