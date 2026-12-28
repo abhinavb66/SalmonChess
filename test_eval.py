@@ -19,6 +19,14 @@ def test_eval_board_basics():
     assert eval.eval_board(cc.Board.from_fen("4k3/8/8/8/8/8/8/3QK3 w - - 0 1")) > 800
 
 
+#Castled either way or wandering to either edge, the middlegame king is scored
+#alike, so the table mirrors left to right.
+def test_king_table_is_mirrored():
+    for rank in range(8):
+        row = eval.kTableW[8 * rank:8 * rank + 8]
+        assert row == row[::-1], f"rank {rank + 1}: {row}"
+
+
 def test_nonpawn_material():
     #Two knights, two bishops, two rooks, a queen per side.
     assert eval.nonpawn_material(cc.Board()) == 2 * (2 * 325 + 2 * 330 + 2 * 500 + 900)
