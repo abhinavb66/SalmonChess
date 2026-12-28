@@ -1,9 +1,9 @@
-//SalmonNNUEPure's alpha-beta, a faithful transcription of nnue/alphabeta.py (and of
-//the helpers it borrows from minimax.py): fail-soft negamax, quiescence with
-//delta pruning, a transposition table, killer/history ordering and iterative
-//deepening. Node counts and tie-breaks match the Python search, so any change
-//here belongs there too. The search is generic over its evaluator, so that
-//another evaluation can reuse it.
+//The alpha-beta shared by Salmon and SalmonNNUEPure, a faithful transcription of
+//minimax.py and nnue/alphabeta.py: fail-soft negamax, quiescence with delta
+//pruning, a transposition table, killer/history ordering and iterative
+//deepening. Node counts and tie-breaks match the Python searches, so any change
+//here belongs there too. The two differ in their evaluator and in principal
+//variation search, which only Salmon has.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -67,7 +67,7 @@ struct Entry {
     mv: Option<Move>,
 }
 
-fn piece_value(p: Piece) -> i32 {
+pub(crate) fn piece_value(p: Piece) -> i32 {
     match p {
         Piece::Pawn => 100,
         Piece::Knight => 325,
@@ -138,10 +138,11 @@ pub struct Search<'a, E: Evaluator> {
     deadline: Option<Instant>,
     delta: bool,
     use_tt: bool,
+    pvs: bool,
 }
 
 impl<'a, E: Evaluator> Search<'a, E> {
-    pub fn new(eval: &'a E, game: &[u64], delta: bool, use_tt: bool) -> Self {
+    pub fn new(eval: &'a E, game: &[u64], delta: bool, use_tt: bool, pvs: bool) -> Self {
         Search {
             eval,
             nodes: 0,
@@ -152,6 +153,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             deadline: None,
             delta,
             use_tt,
+            pvs,
         }
     }
 
@@ -253,6 +255,23 @@ impl<'a, E: Evaluator> Search<'a, E> {
         Ok(best)
     }
 
+    //A child's score from this node's side. Under principal variation search
+    //(minimax._pvs) a later move is first tried with a null window, and searched
+    //again only if it beats alpha without failing high.
+    #[allow(clippy::too_many_arguments)]
+    fn search_child(
+        &mut self, child: &Board, state: &E::State, depth: u32, alpha: i32, beta: i32,
+        first: bool, ply: usize,
+    ) -> Result<i32, Timeout> {
+        if self.pvs && !first {
+            let score = -self.negamax(child, state, depth, -alpha - 1, -alpha, ply)?;
+            if !(alpha < score && score < beta) {
+                return Ok(score);
+            }
+        }
+        Ok(-self.negamax(child, state, depth, -beta, -alpha, ply)?)
+    }
+
     fn negamax(
         &mut self, board: &Board, state: &E::State, depth: u32, mut alpha: i32, beta: i32,
         ply: usize,
@@ -294,7 +313,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
         self.seen.insert(h);
         for mv in self.ordered_moves(board, tt_move, Some(ply)) {
             let (child, next) = self.child(board, state, mv);
-            let score = -self.negamax(&child, &next, depth - 1, -beta, -alpha, ply + 1)?;
+            let first = best_move.is_none();
+            let score =
+                self.search_child(&child, &next, depth - 1, alpha, beta, first, ply + 1)?;
             if score > best {
                 best = score;
                 best_move = Some(mv);
@@ -339,9 +360,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let mut best_score = -INF;
         let h = board.hash();
         let added = self.seen.insert(h);
-        for mv in moves {
+        for (i, mv) in moves.into_iter().enumerate() {
             let (child, next) = self.child(board, state, mv);
-            let score = -self.negamax(&child, &next, depth - 1, -beta, -alpha, 1)?;
+            let score = self.search_child(&child, &next, depth - 1, alpha, beta, i == 0, 1)?;
             if score > best_score {
                 best_score = score;
                 best_move = mv;
@@ -369,10 +390,10 @@ pub struct SearchResult {
     pub depth: u32,     //deepest completed
 }
 
-//Iterative deepening within the budget, mirroring alphabeta.bestMove. `game` is
-//the hashes of the positions preceding `board`.
+//Iterative deepening within the budget, mirroring the Python bestMoves. `game`
+//is the hashes of the positions preceding `board`.
 pub fn best_move<E: Evaluator>(
-    eval: &E, board: &Board, game: &[u64], max_depth: u32, movetime_s: f64,
+    eval: &E, board: &Board, game: &[u64], max_depth: u32, movetime_s: f64, pvs: bool,
 ) -> SearchResult {
     let legal = uci::legal_moves(board);
     let mut result = SearchResult { best_uci: "0000".to_string(), score: 0, nodes: 0, depth: 0 };
@@ -380,7 +401,7 @@ pub fn best_move<E: Evaluator>(
         return result;
     }
 
-    let mut search = Search::new(eval, game, true, true);
+    let mut search = Search::new(eval, game, true, true, pvs);
     //An infinite (or unrepresentably long) budget means no deadline.
     search.deadline = Duration::try_from_secs_f64(movetime_s.max(0.0))
         .ok()
