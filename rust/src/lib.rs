@@ -54,12 +54,14 @@ fn search_classic(
 
 //Parity hook: minimax.negamax with a full window, as (score, nodes).
 #[pyfunction]
+#[pyo3(signature = (fen, history, depth, delta, use_tt, tt_limit=ab::TT_LIMIT))]
 fn classic_value(
     py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool, use_tt: bool,
+    tt_limit: usize,
 ) -> PyResult<(i32, u64)> {
     let board = parse_board(fen)?;
     Ok(py.detach(|| {
-        let mut search = ab::Search::new(&Classic, &history, delta, use_tt, true);
+        let mut search = ab::Search::new(&Classic, &history, delta, use_tt, true, tt_limit);
         let score = search.value(&board, depth);
         (score, search.nodes)
     }))
@@ -139,13 +141,16 @@ impl RustEngine {
     }
 
     //Parity hook: alphabeta.negamax with a full window, as (score, nodes).
+    #[pyo3(signature = (fen, history, depth, delta, use_tt, tt_limit=ab::TT_LIMIT))]
+    #[allow(clippy::too_many_arguments)]
     fn ab_value(
         &self, py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool,
-        use_tt: bool,
+        use_tt: bool, tt_limit: usize,
     ) -> PyResult<(i32, u64)> {
         let board = parse_board(fen)?;
         Ok(py.detach(|| {
-            let mut search = ab::Search::new(&self.net, &history, delta, use_tt, false);
+            let mut search =
+                ab::Search::new(&self.net, &history, delta, use_tt, false, tt_limit);
             let score = search.value(&board, depth);
             (score, search.nodes)
         }))
@@ -171,12 +176,27 @@ impl RustEngine {
         self.cache.lock().unwrap().as_ref().map(TreeCache::stats)
     }
 
+    //Test hook: (visits, children, evaluated) of every node in the cached tree.
+    fn cache_tree(&self) -> Vec<(u32, u8, bool)> {
+        self.cache.lock().unwrap().as_ref().map_or(vec![], TreeCache::nodes)
+    }
+
+    //Test hook: (simulations, nodes, stored states) of a cold search.
+    #[pyo3(signature = (fen, sims, max_nodes=mcts::MAX_NODES))]
+    fn tree_size(
+        &self, py: Python<'_>, fen: &str, sims: u64, max_nodes: usize,
+    ) -> PyResult<(u64, usize, usize)> {
+        py.detach(|| mcts::tree_size(&self.net, fen, sims, max_nodes))
+            .map_err(PyValueError::new_err)
+    }
+
     //Repetition-test hook: root children (uci, visits, value_sum) after `sims`
     //simulations.
+    #[pyo3(signature = (fen, history, sims, max_nodes=mcts::MAX_NODES))]
     fn root_stats(
-        &self, py: Python<'_>, fen: &str, history: Vec<u64>, sims: u64,
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, sims: u64, max_nodes: usize,
     ) -> PyResult<Vec<(String, u32, f64)>> {
-        py.detach(|| mcts::root_child_stats(&self.net, fen, &history, sims))
+        py.detach(|| mcts::root_child_stats(&self.net, fen, &history, sims, max_nodes))
             .map_err(PyValueError::new_err)
     }
 
@@ -221,6 +241,7 @@ impl RustEngine {
 #[pymodule]
 fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__doc__", "Rust searches and NNUE inference for the SalmonChess engines")?;
+    m.add("TT_LIMIT", ab::TT_LIMIT)?;
     m.add_function(wrap_pyfunction!(zobrist_hash, m)?)?;
     m.add_function(wrap_pyfunction!(legal_moves_uci, m)?)?;
     m.add_function(wrap_pyfunction!(search_classic, m)?)?;

@@ -12,7 +12,7 @@ INF = minimax.INF
 
 def reset():
     minimax.nodes = 0
-    minimax._tt = {}
+    minimax._tt.clear()
     minimax._history = {}
     for k in minimax._killers:
         k[0] = k[1] = None

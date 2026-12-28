@@ -85,7 +85,7 @@ def test_principal_variation_search_is_exact():
         for depth in range(2, max_depth + 1):
             ref = _plain_negamax(board, depth)
             for use_tt in (False, True):
-                minimax._tt = {}
+                minimax._tt.clear()
                 ab = minimax.negamax(board, depth, -minimax.INF, minimax.INF, 0,
                                      delta=False, use_tt=use_tt)
                 assert ab == ref, f"depth {depth} tt={use_tt} {fen}: {ab} != {ref}"
@@ -113,7 +113,7 @@ def test_transposition_table_preserves_value():
     ]
     for board in positions:
         for depth in (1, 2, 3):
-            minimax._tt = {}
+            minimax._tt.clear()
             with_tt = minimax.negamax(board, depth, -minimax.INF, minimax.INF, 0,
                                       delta=False, use_tt=True)
             without = minimax.negamax(board, depth, -minimax.INF, minimax.INF, 0,
@@ -121,12 +121,54 @@ def test_transposition_table_preserves_value():
             assert with_tt == without, f"depth {depth} {board.fen()}: TT {with_tt} != {without}"
 
 
+#The table must stay bounded however long the search runs, without changing the
+#exact value.
+def test_transposition_table_is_bounded():
+    board = cc.Board.from_fen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")
+    old = minimax.TT_LIMIT
+    try:
+        nodes = {}
+        for size in (old, 100):
+            minimax.TT_LIMIT = size
+            minimax._tt.clear()
+            minimax._history.clear()
+            for k in minimax._killers:
+                k[0] = k[1] = None
+            minimax.nodes = 0
+            value = minimax.negamax(board, 4, -minimax.INF, minimax.INF, 0, delta=False)
+            nodes[size] = value, minimax.nodes, len(minimax._tt)
+    finally:
+        minimax.TT_LIMIT = old
+        minimax._tt.clear()
+    (value, full, stored), (small_value, small, small_stored) = nodes[old], nodes[100]
+    assert stored > 200, "the position no longer fills the small table"
+    assert small_stored <= 100
+    assert small_value == value
+    assert small > full             #forgetting costs work, so the limit really applied
+
+
+#Deep searches are the ones worth remembering.
+def test_table_forgets_shallow_searches_first():
+    old, minimax.TT_LIMIT = minimax.TT_LIMIT, 4
+    try:
+        table = minimax.Table()
+        for key, depth in enumerate((3, 1, 2, 1)):
+            table.store(key, (depth,))
+        table.store(1, (2,))        #replacing never needs room
+        assert [table.get(k) for k in range(4)] == [(3,), (2,), (2,), (1,)]
+        table.store(4, (1,))        #dropping depth 1 leaves 3 of 4, still over half
+        assert [table.get(k) for k in range(5)] == [(3,), None, None, None, (1,)]
+        assert len(table) == 2
+    finally:
+        minimax.TT_LIMIT = old
+
+
 def test_transposition_table_reduces_nodes():
     board = cc.Board.from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1")
     minimax.nodes = 0
     minimax.negamax(board, 4, -minimax.INF, minimax.INF, 0, delta=True, use_tt=False)
     nodes_no_tt = minimax.nodes
-    minimax._tt = {}
+    minimax._tt.clear()
     minimax.nodes = 0
     minimax.negamax(board, 4, -minimax.INF, minimax.INF, 0, delta=True, use_tt=True)
     nodes_tt = minimax.nodes

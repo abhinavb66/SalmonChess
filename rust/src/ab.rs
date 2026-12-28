@@ -73,6 +73,46 @@ struct Entry {
     mv: Option<Move>,
 }
 
+//Most positions the transposition table holds (minimax.TT_LIMIT), about 300 MB.
+//Below the 7,340,032 that a HashMap of 2^23 buckets holds: at exactly that many,
+//even replacing an entry doubles its memory.
+pub const TT_LIMIT: usize = 7_000_000;
+
+//minimax.Table: when full, it forgets the shallowest searches.
+struct Table {
+    entries: HashMap<u64, Entry, BuildHasherDefault<U64Hasher>>,
+    limit: usize,
+}
+
+impl Table {
+    fn with_limit(limit: usize) -> Self {
+        Table { entries: HashMap::default(), limit }
+    }
+
+    fn get(&self, h: u64) -> Option<Entry> {
+        self.entries.get(&h).copied()
+    }
+
+    fn store(&mut self, h: u64, entry: Entry) {
+        if self.entries.len() >= self.limit && !self.entries.contains_key(&h) {
+            self.forget_shallow();
+        }
+        self.entries.insert(h, entry);
+    }
+
+    fn forget_shallow(&mut self) {
+        let mut shallow = 1;
+        while self.entries.values().filter(|e| e.depth > shallow).count() > self.limit / 2 {
+            shallow += 1;
+        }
+        //Refilled rather than retain(), whose leftovers could make the map grow.
+        let kept: Vec<(u64, Entry)> =
+            self.entries.iter().filter(|(_, e)| e.depth > shallow).map(|(&h, &e)| (h, e)).collect();
+        self.entries.clear();
+        self.entries.extend(kept);
+    }
+}
+
 pub(crate) fn piece_value(p: Piece) -> i32 {
     match p {
         Piece::Pawn => 100,
@@ -137,7 +177,7 @@ fn play(board: &Board, mv: Move) -> Board {
 pub struct Search<'a, E: Evaluator> {
     eval: &'a E,
     pub nodes: u64,
-    tt: HashMap<u64, Entry, BuildHasherDefault<U64Hasher>>,
+    tt: Table,
     killers: [[Option<Move>; 2]; MAX_PLY],
     history: [[[u64; 64]; 6]; 2],
     seen: SeenSet,
@@ -148,11 +188,13 @@ pub struct Search<'a, E: Evaluator> {
 }
 
 impl<'a, E: Evaluator> Search<'a, E> {
-    pub fn new(eval: &'a E, game: &[u64], delta: bool, use_tt: bool, pvs: bool) -> Self {
+    pub fn new(
+        eval: &'a E, game: &[u64], delta: bool, use_tt: bool, pvs: bool, tt_limit: usize,
+    ) -> Self {
         Search {
             eval,
             nodes: 0,
-            tt: HashMap::default(),
+            tt: Table::with_limit(tt_limit),
             killers: [[None; 2]; MAX_PLY],
             history: [[[0; 64]; 6]; 2],
             seen: repeated_positions(game),
@@ -307,7 +349,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let alpha_orig = alpha;
         let mut tt_move = None;
         if self.use_tt {
-            if let Some(&e) = self.tt.get(&h) {
+            if let Some(e) = self.tt.get(h) {
                 tt_move = e.mv;
                 if e.depth >= depth {
                     let val = tt_load_score(e.value, ply);
@@ -356,9 +398,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 Bound::Exact
             };
             //depth-preferred replacement
-            if self.tt.get(&h).map_or(true, |prev| prev.depth <= depth) {
+            if self.tt.get(h).map_or(true, |prev| prev.depth <= depth) {
                 let value = tt_store_score(best, ply);
-                self.tt.insert(h, Entry { depth, value, bound, mv: best_move });
+                self.tt.store(h, Entry { depth, value, bound, mv: best_move });
             }
         }
         Ok(best)
@@ -415,7 +457,7 @@ pub fn best_move<E: Evaluator>(
         return result;
     }
 
-    let mut search = Search::new(eval, game, true, true, pvs);
+    let mut search = Search::new(eval, game, true, true, pvs, TT_LIMIT);
     //An infinite (or unrepresentably long) budget means no deadline.
     search.deadline = Duration::try_from_secs_f64(movetime_s.max(0.0))
         .ok()
