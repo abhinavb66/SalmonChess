@@ -6,7 +6,7 @@ from fnmatch import fnmatch
 ENGINES = {
     "salmon": {"script": "Salmon.py", "anchors": [1800, 2000, 2200]},
     "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
-    "pure": {"script": "SalmonNNUEPure.py", "anchors": [1800, 2000, 2200]},
+    "pure": {"script": "SalmonNNUEPure.py", "anchors": [2100, 2300, 2500]},
 }
 #Games per (engine, ref, anchor) job. Measured on the first run (2026-12-20,
 #2 workers, 1 s/move): 60 games took 29-45 min on most runners but up to 71 min

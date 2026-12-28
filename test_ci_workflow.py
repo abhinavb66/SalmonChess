@@ -71,7 +71,7 @@ def _bench(**env):
         return r, report.load_bench(d)
 
 def _render(bench):
-    g = {(e, ref): {a: [1.0, 0.0] for a in (1800, 2000, 2200)}
+    g = {(e, ref): {a: [1.0, 0.0] for a in report.matrix.ENGINES[e]["anchors"]}
          for e in ("salmon", "pure") for ref in ("pr", "base")}
     return report.render(["salmon", "pure"], g, bench, 2, "abc1234")
 
@@ -214,6 +214,45 @@ def test_bench_builds_rust_for_pure_alone():
         assert r.returncode == 0, r.stderr
         with open(os.path.join(d, "builds.log")) as f:
             assert f.read().split() == ["rust", "base/rust"]
+
+#A PR's base.sha can be older than the main it is merged with for the run. Then
+#main's own newer commits would be measured, and reported, as the PR's.
+def test_pr_is_compared_with_the_main_it_is_merged_into():
+    if SKIP:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        for sub in ("bin", "repo"):
+            os.makedirs(os.path.join(d, sub))
+        _stub(os.path.join(d, "bin", "python"), "import sys; print('files=' + sys.stdin.read().replace('\\n', ' '))")
+        repo = os.path.join(d, "repo")
+        def git(*a):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                                  cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+        def commit(name):
+            open(os.path.join(repo, name), "w").close()
+            git("add", name)
+            git("commit", "-m", name)
+            return git("rev-parse", "HEAD")
+        git("init", "-b", "main")
+        commit("start.py")
+        git("checkout", "-b", "pr")
+        commit("pr.py")
+        git("checkout", "main")
+        new = commit("other_pr.py")
+        git("update-ref", "refs/remotes/origin/main", new)
+        out = os.path.join(d, "out")
+        #a PR run checks out its merge into main; a dispatch run, the branch itself
+        for event, checkout in (("pull_request", ["merge", "--no-ff", "-m", "merge", "pr"]),
+                                ("workflow_dispatch", ["checkout", "pr"])):
+            git(*checkout)
+            open(out, "w").close()
+            env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"],
+                       GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=out)
+            r = subprocess.run(["bash", "-eo", "pipefail", "-c", step_script("Compare with main")],
+                               cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0, r.stderr
+            with open(out) as f:
+                assert f.read().split() == ["base=" + new, "files=pr.py"], (event, r.stdout)
 
 if __name__ == "__main__":
     if SKIP:
