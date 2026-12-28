@@ -22,7 +22,7 @@ from uci_client import UCIClient  # noqa: E402
 ENGINES = [
     ("Salmon.py", "Salmon"),
     ("SalmonNNUE.py", "SalmonNNUE"),
-    ("SalmonPure.py", "SalmonPure"),
+    ("SalmonNNUEPure.py", "SalmonNNUEPure"),
     ("SalmonPolicy.py", "SalmonPolicy"),
 ]
 

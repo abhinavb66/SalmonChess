@@ -78,7 +78,7 @@ def test_base_bench_failure_stays_with_its_engine():
     assert r.returncode == 0, r.stderr
     assert "::warning::" in r.stdout
     md, ok = _render(bench)
-    salmon, pure = md.split("### SalmonPure")
+    salmon, pure = md.split("### SalmonNNUEPure")
     assert ok
     assert "bench incompatible" in pure and "bench incompatible" not in salmon
     assert "1.0k (1.0–1.0k) | 1.0k (1.0–1.0k)" in salmon
@@ -190,6 +190,20 @@ def test_torch_step_fails_unless_torch_imports():
                 assert f.read() == ("install -r requirements-train.txt "
                                     "--index-url https://download.pytorch.org/whl/cpu")
         assert r.returncode == import_status, r.stderr
+
+#Until the rename is on main, the base checkout has the engine as SalmonPure.py
+def test_gauntlet_step_finds_an_engine_under_its_old_name():
+    for wanted, present in (("SalmonNNUEPure", "SalmonNNUEPure"), ("SalmonNNUEPure", "SalmonPure"),
+                            ("SalmonNNUE", "SalmonNNUE")):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "bin"))
+            os.makedirs(os.path.join(d, "engine"))
+            open(os.path.join(d, "engine", present + ".py"), "w").close()
+            _stub(os.path.join(d, "bin", "python"),
+                  "import os; print('engine=' + os.path.basename(os.environ['GAUNTLET_ENGINE']))")
+            r = _run_step("Play gauntlet", d,
+                          {"GAUNTLET_ENGINE": os.path.join(d, "engine", wanted + ".py")})
+        assert r.returncode == 0 and f"engine={present}.py" in r.stdout, (wanted, present, r)
 
 if __name__ == "__main__":
     if SKIP:

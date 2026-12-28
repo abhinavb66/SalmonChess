@@ -12,7 +12,14 @@ export const loadSettings = () => {
   return {...s, movetimeMs: clampMovetime(s.movetimeMs)};
 };
 export const saveSettings = (s) => localStorage.setItem("salmon.settings", JSON.stringify(s));
-export const loadLastSetup = () => read("salmon.lastSetup");
+//setups saved before SalmonPure became SalmonNNUEPure have its old id
+export const loadLastSetup = () => {
+  const s = read("salmon.lastSetup");
+  for (const k of ["engine_white_id", "engine_black_id"]) {
+    if (s && s[k] === "salmon_pure") s[k] = "salmon_nnue_pure";
+  }
+  return s;
+};
 export const saveLastSetup = (setup) => {
   const {fen, ...rest} = setup;
   localStorage.setItem("salmon.lastSetup", JSON.stringify(rest));
