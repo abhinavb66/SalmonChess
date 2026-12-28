@@ -15,6 +15,17 @@ pieceVals = {
     cc.Piece.King: 20000 #Somewhat arbitrary value greater than all other pieces combined
 }
 
+#What the evaluation adds to those values in the middlegame and in the endgame.
+#Captures and the endgame test go by pieceVals alone.
+phaseVals = {
+    cc.Piece.Pawn: (0, 0),
+    cc.Piece.Knight: (-20, -51),
+    cc.Piece.Bishop: (12, -25),
+    cc.Piece.Rook: (23, 22),
+    cc.Piece.Queen: (65, -11),
+    cc.Piece.King: (0, 0)
+}
+
 # PIECE VAL TABLES
 #Piece value tables represent the relative increase or decrease
 #in a piece's value depending on its position on the board.
@@ -163,7 +174,7 @@ def eval_board(board):
     isEndGame = nonpawn_material(board) <= 1300
     total = 0
     for piece in cc.Piece.ALL:
-        val = pieceVals[piece]
+        val = pieceVals[piece] + phaseVals[piece][isEndGame]
         wt = wEndTable[piece] if isEndGame else wTable[piece]
         bt = bEndTable[piece] if isEndGame else bTable[piece]
         for sq in board.colored_pieces(cc.Color.White, piece):
@@ -176,8 +187,8 @@ def eval_board(board):
 #Positional terms. Each is a count, White's minus Black's, with its own weights
 #for the two phases; rust/src/classic.rs mirrors them. The weights were fitted
 #to self-play games by tools/fit_eval.py: passed pawns alone, then mobility and
-#piece counts together, because a wrong piece value shows up as a false mobility
-#weight. The queen's endgame mobility was noise too: it is 0, and the others were
+#phaseVals together, because a wrong piece value shows up as a false mobility
+#weight. The queen's endgame mobility was noise: it is 0, and the others were
 #fitted without it.
 
 _FILES = [0x0101010101010101 << f for f in range(8)]
@@ -218,14 +229,11 @@ def _pawn_attacks(pawns, side):
         return (pawns & _NOT_A) << 7 | (pawns & _NOT_H) << 9
     return (pawns & _NOT_A) >> 9 | (pawns & _NOT_H) >> 7
 
-def _attacks(piece, sq, blockers):
-    if piece == cc.Piece.Bishop:
-        return int(cc.get_bishop_moves(sq, blockers))
-    if piece == cc.Piece.Rook:
-        return int(cc.get_rook_moves(sq, blockers))
-    return int(cc.get_bishop_moves(sq, blockers)) | int(cc.get_rook_moves(sq, blockers))
+def _queen_moves(sq, blockers):
+    return cc.get_bishop_moves(sq, blockers) | cc.get_rook_moves(sq, blockers)
 
-_MOBILE = ((cc.Piece.Bishop, 6), (cc.Piece.Rook, 7), (cc.Piece.Queen, 13))
+_MOBILE = ((cc.Piece.Bishop, cc.get_bishop_moves, 6), (cc.Piece.Rook, cc.get_rook_moves, 7),
+           (cc.Piece.Queen, _queen_moves, 13))
 
 #Squares each kind of piece can use (not its own side's, not covered by an enemy
 #pawn) beyond a typical number for it. Not knights: their fitted weight was noise.
@@ -235,27 +243,15 @@ def mobility(board):
     counts = [0] * 3
     for side, color, sign in ((0, cc.Color.White, 1), (1, cc.Color.Black, -1)):
         free = ~(int(board.colors(color)) | _pawn_attacks(pawns[1 - side], 1 - side))
-        for i, (piece, typical) in enumerate(_MOBILE):
+        for i, (piece, attacks, typical) in enumerate(_MOBILE):
             for sq in board.colored_pieces(color, piece):
-                counts[i] += sign * ((_attacks(piece, sq, blockers) & free).bit_count() - typical)
+                counts[i] += sign * ((int(attacks(sq, blockers)) & free).bit_count() - typical)
     return tuple(counts)
 
-_PIECES = (cc.Piece.Knight, cc.Piece.Bishop, cc.Piece.Rook, cc.Piece.Queen)
-
-#Knights, bishops, rooks and queens, to correct piece_values for each phase.
-def piece_counts(board):
-    return tuple(len(board.colored_pieces(cc.Color.White, piece)) - len(board.colored_pieces(cc.Color.Black, piece))
-                 for piece in _PIECES)
-
-#(features, middlegame weights, endgame weights)
-TERMS = [
-    (passed_pawns, (-11, -18, -13, 2, 39, 40), (22, 13, 22, 40, 74, 74)),
-    (mobility, (4, 6, 2), (5, 1, 0)),
-    (piece_counts, (-20, 12, 23, 65), (-51, -25, 22, -11)),
-]
-
-#terms that depend on the pawns alone are cached on them
-_PAWN_TERMS = {passed_pawns}
+#(features, middlegame weights, endgame weights). PAWN_TERMS may depend on the
+#pawns alone: they are cached on them.
+PAWN_TERMS = [(passed_pawns, (-11, -18, -13, 2, 39, 40), (22, 13, 22, 40, 74, 74))]
+PIECE_TERMS = [(mobility, (4, 6, 2), (5, 1, 0))]
 _pawn_cache = {}
 
 #The terms' (middlegame, endgame) scores, White-relative.
@@ -265,8 +261,8 @@ def terms(board):
     if cached is None:
         if len(_pawn_cache) >= 100_000:
             _pawn_cache.clear()
-        cached = _pawn_cache[key] = _weigh(board, [t for t in TERMS if t[0] in _PAWN_TERMS])
-    mg, eg = _weigh(board, [t for t in TERMS if t[0] not in _PAWN_TERMS])
+        cached = _pawn_cache[key] = _weigh(board, PAWN_TERMS)
+    mg, eg = _weigh(board, PIECE_TERMS)
     return cached[0] + mg, cached[1] + eg
 
 def _weigh(board, chosen):
@@ -280,8 +276,8 @@ def _weigh(board, chosen):
 #Incremental evaluation for the search: the state is (middlegame sum, endgame
 #sum, non-pawn material), so the table switch is only a choice between sums.
 
-_PSQ = {color: {piece: tuple([sign * (pieceVals[piece] + v) for v in tables[piece]]
-                             for tables in (mid, end))
+_PSQ = {color: {piece: tuple([sign * (pieceVals[piece] + extra + v) for v in tables[piece]]
+                             for tables, extra in zip((mid, end), phaseVals[piece]))
                 for piece in cc.Piece.ALL}
         for color, sign, mid, end in ((cc.Color.White, 1, wTable, wEndTable),
                                       (cc.Color.Black, -1, bTable, bEndTable))}

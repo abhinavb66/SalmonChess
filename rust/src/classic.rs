@@ -192,14 +192,15 @@ const PASSED_END: [i32; 6] = [22, 13, 22, 40, 74, 74];
 const MOBILITY_MID: [i32; 3] = [4, 6, 2];
 const MOBILITY_END: [i32; 3] = [5, 1, 0];
 
-const PIECES_MID: [i32; 4] = [-20, 12, 23, 65];
-const PIECES_END: [i32; 4] = [-51, -25, 22, -11];
-
-//eval.piece_counts
-fn piece_counts(board: &Board) -> [i32; 4] {
-    [Piece::Knight, Piece::Bishop, Piece::Rook, Piece::Queen].map(|piece| {
-        pieces(board, Color::White, piece).len() as i32 - pieces(board, Color::Black, piece).len() as i32
-    })
+//eval.phaseVals: what a piece's value gains in each phase.
+fn phase_value(piece: Piece) -> (i32, i32) {
+    match piece {
+        Piece::Knight => (-20, -51),
+        Piece::Bishop => (12, -25),
+        Piece::Rook => (23, 22),
+        Piece::Queen => (65, -11),
+        Piece::Pawn | Piece::King => (0, 0),
+    }
 }
 
 fn weigh<const N: usize>(score: &mut (i32, i32), counts: [i32; N], mid: &[i32; N], end: &[i32; N]) {
@@ -214,7 +215,6 @@ fn positional(board: &Board) -> (i32, i32) {
     let mut score = (0, 0);
     weigh(&mut score, passed_pawns(board), &PASSED_MID, &PASSED_END);
     weigh(&mut score, mobility(board), &MOBILITY_MID, &MOBILITY_END);
-    weigh(&mut score, piece_counts(board), &PIECES_MID, &PIECES_END);
     score
 }
 
@@ -234,8 +234,8 @@ fn square_value(color: Color, piece: Piece, sq: usize) -> (i32, i32) {
         Color::Black if piece == Piece::Queen => (-1, sq),
         Color::Black => (-1, 63 - sq),
     };
-    let value = piece_value(piece);
-    (sign * (value + mid[i]), sign * (value + end[i]))
+    let (value, extra) = (piece_value(piece), phase_value(piece));
+    (sign * (value + extra.0 + mid[i]), sign * (value + extra.1 + end[i]))
 }
 
 //A piece's weight in the middlegame/endgame switch.
@@ -269,6 +269,10 @@ impl State {
         self.material -= phase(piece);
     }
 
+    //White-relative centipawns without the positional terms (eval.score).
+    fn score(&self) -> i32 {
+        if self.material <= ENDGAME { self.eg } else { self.mg }
+    }
 }
 
 pub struct Classic;
@@ -318,6 +322,10 @@ impl Evaluator for Classic {
         state
     }
 
+    fn rough(&self, state: &State, stm: Color) -> Option<i32> {
+        Some(if stm == Color::White { state.score() } else { -state.score() })
+    }
+
     fn eval(&self, state: &State, board: &Board) -> i32 {
         match board.side_to_move() {
             Color::White => self.white_score(state, board),
@@ -330,6 +338,6 @@ impl Classic {
     //White-relative centipawns (eval.evaluate).
     pub fn white_score(&self, state: &State, board: &Board) -> i32 {
         let terms = positional(board);
-        if state.material <= ENDGAME { state.eg + terms.1 } else { state.mg + terms.0 }
+        state.score() + if state.material <= ENDGAME { terms.1 } else { terms.0 }
     }
 }

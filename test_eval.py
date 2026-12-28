@@ -121,13 +121,6 @@ def test_mobility_features():
         assert eval.mobility(cc.Board.from_fen(fen)) == expected, fen
 
 
-#Guard: knights, bishops, rooks and queens, White's minus Black's.
-def test_piece_counts():
-    assert eval.piece_counts(cc.Board()) == (0, 0, 0, 0)
-    board = cc.Board.from_fen("rnbqk3/pppp4/8/8/8/8/PPPP4/1NB1KBNR w - - 0 1")
-    assert eval.piece_counts(board) == (1, 1, 0, -1)
-
-
 #A minor piece belongs in the centre rather than a corner in both phases, whatever
 #the fitted terms add. (Mobility once paid an endgame knight to sit in the corner.)
 def test_minor_pieces_prefer_the_centre():
@@ -159,11 +152,12 @@ def _random_boards(n, seed=1):
 #Guard: every term treats the two colours alike, and eval_board is the material
 #and square tables plus the weighted features of the phase in use.
 def test_terms_are_symmetric_and_counted():
-    seen = [False] * len(eval.TERMS)
+    terms = eval.PAWN_TERMS + eval.PIECE_TERMS
+    seen = [False] * len(terms)
     for board in _random_boards(400):
         mirror = _mirrored(board)
         extra = 0
-        for i, (features, mid, end) in enumerate(eval.TERMS):
+        for i, (features, mid, end) in enumerate(terms):
             f = features(board)
             assert features(mirror) == tuple(-x for x in f), f"{features.__name__} {board.fen()}"
             weights = end if eval.endGame(board) else mid

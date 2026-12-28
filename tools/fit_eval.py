@@ -1,9 +1,9 @@
-#Fit the weights of some of eval.TERMS to Salmon's own games. Needs the Rust
+#Fit weights in eval.PAWN_TERMS, PIECE_TERMS or phaseVals to Salmon's own games. Needs the Rust
 #extension, numpy and Stockfish ($STOCKFISH_PATH).
 #  python3 tools/fit_eval.py openings openings.fen
 #  python3 tools/fit_eval.py play openings.fen games.jsonl
 #  python3 tools/fit_eval.py fit passed_pawns games.jsonl
-#  python3 tools/fit_eval.py fit mobility,piece_counts games.jsonl
+#  python3 tools/fit_eval.py fit mobility,piece_counts games.jsonl     (piece_counts: add to phaseVals)
 #The first two write 8000 balanced openings, then play one quick self-play game
 #from each and keep up to 12 quiet positions, labelled with the game's result and
 #a Stockfish score. play resumes where it stopped. fit solves a logistic
@@ -119,16 +119,25 @@ def play(openings_path, out):
             f.flush()
 
 
+#Knights, bishops, rooks and queens, White's minus Black's.
+def piece_counts(board):
+    return [len(board.colored_pieces(cc.Color.White, piece)) - len(board.colored_pieces(cc.Color.Black, piece))
+            for piece in eval._NONPAWN]
+
+
 def sigmoid(z):
     return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
 
 
 def fit(names, paths, ridge=20.0):
-    known = [features.__name__ for features, _, _ in eval.TERMS]
+    eval.PIECE_TERMS.append((piece_counts, (0,) * 4, (0,) * 4))
+    known = {term[0].__name__: (group, i) for group in (eval.PAWN_TERMS, eval.PIECE_TERMS)
+             for i, term in enumerate(group)}
     terms, labels = [], []
     for name in names.split(","):
-        features, mid, _ = eval.TERMS[known.index(name)]
-        eval.TERMS[known.index(name)] = (features, (0,) * len(mid), (0,) * len(mid))
+        group, i = known[name]
+        features, mid, _ = group[i]
+        group[i] = (features, (0,) * len(mid), (0,) * len(mid))
         terms.append(features)
         labels += [f"{name}[{i}]" for i in range(len(mid))]
     n = len(labels)

@@ -282,6 +282,29 @@ def test_quiescence_quiet_position_is_static():
     assert q == minimax._sign(board) * eval.eval_board(board)
 
 
+#Guard: when material alone is far outside the window the positional terms are not
+#worth reading, and the result is still a bound on the right side. delta=False
+#always reads them.
+def test_quiescence_skips_terms_far_outside_the_window():
+    ahead = cc.Board.from_fen("6k1/8/8/8/3Q4/8/8/K7 w - - 0 1")     #a queen up, nothing to capture
+    behind = cc.Board.from_fen("6k1/8/8/8/3q4/8/8/7K w - - 0 1")
+    exact = {board: minimax.quiescence(board, -minimax.INF, minimax.INF, delta=False)
+             for board in (ahead, behind)}
+    reads, real = [], eval.terms
+    eval.terms = lambda board: reads.append(board) or real(board)
+    try:
+        high = minimax.quiescence(ahead, -50, 50)
+        low = minimax.quiescence(behind, -50, 50)
+        assert not reads
+        assert 50 <= high <= exact[ahead] and exact[behind] <= low <= -50
+        near = exact[ahead]
+        assert minimax.quiescence(ahead, near - 50, near + 50) == near and reads
+        reads.clear()
+        assert minimax.quiescence(ahead, -50, 50, delta=False) == near and reads
+    finally:
+        eval.terms = real
+
+
 def test_quiescence_resolves_recapture():
     #White just grabbed a pawn with the queen (Qd5); Black recaptures ...exd5.
     board = cc.Board.from_fen("4k3/8/4p3/3Q4/8/8/8/4K3 b - - 0 1")

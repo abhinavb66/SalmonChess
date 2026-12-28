@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 use std::time::{Duration, Instant};
 
-use cozy_chess::{Board, Move, Piece};
+use cozy_chess::{Board, Color, Move, Piece};
 
 use crate::mcts::{repeated_positions, SeenSet, U64Hasher};
 use crate::net::{Accumulator, Net};
@@ -20,6 +20,7 @@ const MATE: i32 = 1_000_000;
 const MATE_THRESHOLD: i32 = MATE - 1000;
 pub const INF: i32 = MATE + 1;
 const DELTA_MARGIN: i32 = 200;
+const LAZY_MARGIN: i32 = 150;
 const MAX_PLY: usize = 256;
 const EVAL_CLAMP: f64 = 10000.0;
 
@@ -30,6 +31,11 @@ pub trait Evaluator {
     fn child(&self, state: &Self::State, before: &Board, mv: Move, after: &Board) -> Self::State;
     //Centipawns from the view of the side to move on `board`, whose state it is.
     fn eval(&self, state: &Self::State, board: &Board) -> i32;
+    //The part of `eval` that costs nothing, usually within LAZY_MARGIN of it, if
+    //there is one.
+    fn rough(&self, _state: &Self::State, _stm: Color) -> Option<i32> {
+        None
+    }
 }
 
 impl Evaluator for Net {
@@ -224,8 +230,16 @@ impl<'a, E: Evaluator> Search<'a, E> {
             return Ok(best);
         }
 
-        let stand_pat = self.eval.eval(state, board);
-        let mut best = stand_pat;
+        //Lazy evaluation, as minimax.quiescence explains.
+        let rough = if self.delta { self.eval.rough(state, board.side_to_move()) } else { None };
+        let (static_eval, mut best) = match rough {
+            Some(r) if r - LAZY_MARGIN >= beta => return Ok(r - LAZY_MARGIN),
+            Some(r) if r + LAZY_MARGIN <= alpha => (r, r + LAZY_MARGIN),
+            _ => {
+                let v = self.eval.eval(state, board);
+                (v, v)
+            }
+        };
         alpha = alpha.max(best);
         if alpha >= beta {
             return Ok(best);
@@ -238,7 +252,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             //Delta pruning: skip captures too small to raise alpha (never promotions).
             if self.delta
                 && mv.promotion.is_none()
-                && stand_pat + victim_value(board, mv) + DELTA_MARGIN <= alpha
+                && static_eval + victim_value(board, mv) + DELTA_MARGIN <= alpha
             {
                 continue;
             }
