@@ -161,7 +161,7 @@ def quiescence(board, alpha, beta, ply=0, deadline=None, delta=True, ev=None):
                 break
         return best
 
-    stand_pat = _sign(board) * eval.score(ev)
+    stand_pat = _sign(board) * eval.evaluate(ev, board)
     best = stand_pat
     if best > alpha:
         alpha = best

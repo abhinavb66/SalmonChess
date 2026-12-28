@@ -156,6 +156,15 @@ def test_incremental_eval():
             assert got == want, f"{start} {moves}: rust {got} != python {want}"
 
 
+#The positional terms depend on whole structures, which the placements above do
+#not build.
+def test_eval_on_random_positions():
+    if not rust_minimax.AVAILABLE:
+        return _skip()
+    for board, _ in _random_positions(2000, seed=2):
+        _check_eval(board)
+
+
 def test_search_parity():
     if not rust_minimax.AVAILABLE:
         return _skip()

@@ -170,7 +170,69 @@ def eval_board(board):
             total += val + wt[int(sq)]
         for sq in board.colored_pieces(cc.Color.Black, piece):
             total -= val + bt[int(sq)]
-    return total
+    mg, eg = terms(board)
+    return total + (eg if isEndGame else mg)
+
+#Positional terms. Each is a count, White's minus Black's, with its own weights
+#for the two phases; rust/src/classic.rs mirrors them. The weights were fitted
+#to self-play games by tools/fit_eval.py.
+
+_FILES = [0x0101010101010101 << f for f in range(8)]
+_ADJACENT = [(_FILES[f - 1] if f else 0) | (_FILES[f + 1] if f < 7 else 0) for f in range(8)]
+#per colour and square: the squares further up the board on that file and beside it
+_AHEAD = [[~((1 << 8 * (s // 8 + 1)) - 1) & (_FILES[s % 8] | _ADJACENT[s % 8]) for s in range(64)],
+          [((1 << 8 * (s // 8)) - 1) & (_FILES[s % 8] | _ADJACENT[s % 8]) for s in range(64)]]
+
+def _bits(bitboard):
+    while bitboard:
+        low = bitboard & -bitboard
+        yield low.bit_length() - 1
+        bitboard ^= low
+
+#White's and Black's pawns as bitboards
+def _pawns(board):
+    return (int(board.colored_pieces(cc.Color.White, cc.Piece.Pawn)),
+            int(board.colored_pieces(cc.Color.Black, cc.Piece.Pawn)))
+
+#Pawns with no enemy pawn able to stop or take them on the way, and no pawn of
+#their own in front, counted by rank from their side (2nd to 7th).
+def passed_pawns(board):
+    pawns = _pawns(board)
+    counts = [0] * 6
+    for side, sign in ((0, 1), (1, -1)):
+        for s in _bits(pawns[side]):
+            ahead = _AHEAD[side][s]
+            if not ahead & pawns[1 - side] and not ahead & _FILES[s % 8] & pawns[side]:
+                counts[(s // 8 if side == 0 else 7 - s // 8) - 1] += sign
+    return tuple(counts)
+
+#(features, middlegame weights, endgame weights)
+TERMS = [
+    (passed_pawns, (-11, -18, -13, 2, 39, 40), (22, 13, 22, 40, 74, 74)),
+]
+
+#terms that depend on the pawns alone are cached on them
+_PAWN_TERMS = {passed_pawns}
+_pawn_cache = {}
+
+#The terms' (middlegame, endgame) scores, White-relative.
+def terms(board):
+    key = _pawns(board)
+    cached = _pawn_cache.get(key)
+    if cached is None:
+        if len(_pawn_cache) >= 100_000:
+            _pawn_cache.clear()
+        cached = _pawn_cache[key] = _weigh(board, [t for t in TERMS if t[0] in _PAWN_TERMS])
+    mg, eg = _weigh(board, [t for t in TERMS if t[0] not in _PAWN_TERMS])
+    return cached[0] + mg, cached[1] + eg
+
+def _weigh(board, chosen):
+    mg = eg = 0
+    for features, mid, end in chosen:
+        for count, m, e in zip(features(board), mid, end):
+            mg += m * count
+            eg += e * count
+    return mg, eg
 
 #Incremental evaluation for the search: the state is (middlegame sum, endgame
 #sum, non-pawn material), so the table switch is only a choice between sums.
@@ -230,7 +292,13 @@ def update(state, board, move):
         material -= _PHASE[victim]
     return mg, eg, material
 
-#eval_board's result, read from a state.
+#eval_board's result for the position the state belongs to.
+def evaluate(state, board):
+    mg, eg, material = state
+    positional = terms(board)
+    return eg + positional[1] if material <= 1300 else mg + positional[0]
+
+#Material and square tables alone, read from a state.
 def score(state):
     mg, eg, material = state
     return eg if material <= 1300 else mg

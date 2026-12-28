@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 use std::time::{Duration, Instant};
 
-use cozy_chess::{Board, Color, Move, Piece};
+use cozy_chess::{Board, Move, Piece};
 
 use crate::mcts::{repeated_positions, SeenSet, U64Hasher};
 use crate::net::{Accumulator, Net};
@@ -28,8 +28,8 @@ pub trait Evaluator {
     type State;
     fn root(&self, board: &Board) -> Self::State;
     fn child(&self, state: &Self::State, before: &Board, mv: Move, after: &Board) -> Self::State;
-    //Centipawns from the side to move's view.
-    fn eval(&self, state: &Self::State, stm: Color) -> i32;
+    //Centipawns from the view of the side to move on `board`, whose state it is.
+    fn eval(&self, state: &Self::State, board: &Board) -> i32;
 }
 
 impl Evaluator for Net {
@@ -44,8 +44,8 @@ impl Evaluator for Net {
     }
 
     //Net.eval_cp: round half to even, as Python's round() does.
-    fn eval(&self, acc: &Accumulator, stm: Color) -> i32 {
-        let (logit, _) = self.value_logit_and_x(acc, stm);
+    fn eval(&self, acc: &Accumulator, board: &Board) -> i32 {
+        let (logit, _) = self.value_logit_and_x(acc, board.side_to_move());
         (400.0 * logit).round_ties_even().clamp(-EVAL_CLAMP, EVAL_CLAMP) as i32
     }
 }
@@ -224,7 +224,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             return Ok(best);
         }
 
-        let stand_pat = self.eval.eval(state, board.side_to_move());
+        let stand_pat = self.eval.eval(state, board);
         let mut best = stand_pat;
         alpha = alpha.max(best);
         if alpha >= beta {

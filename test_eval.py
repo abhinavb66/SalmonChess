@@ -41,14 +41,14 @@ def test_endgame_detection():
 #every legal move, with the special moves and the table switch all exercised.
 def _check_every_move(board, seen_kinds):
     state = eval.state(board)
-    assert eval.score(state) == eval.eval_board(board), board.fen()
+    assert eval.evaluate(state, board) == eval.eval_board(board), board.fen()
     was_end = eval.endGame(board)
     for move in board.generate_moves():
         child = copy.copy(board)
         child.play(move)
         updated = eval.update(state, board, move)
         assert updated == eval.state(child), f"{board.fen()} {move}"
-        assert eval.score(updated) == eval.eval_board(child), f"{board.fen()} {move}"
+        assert eval.evaluate(updated, child) == eval.eval_board(child), f"{board.fen()} {move}"
         piece, target = board.piece_on(move.from_square), board.piece_on(move.to_square)
         fs, ts = int(move.from_square), int(move.to_square)
         if target is not None and board.color_on(move.to_square) == board.side_to_move():
@@ -85,6 +85,57 @@ def test_incremental_matches_recompute():
     expected |= {"en passant", "promotion", "capture promotion",
                  "into endgame", "out of endgame"}
     assert seen_kinds >= expected, f"not exercised: {expected - seen_kinds}"
+
+
+#Guard: each passed pawn counts once, at its rank from its own side (2nd to 7th).
+def test_passed_pawn_features():
+    cases = [
+        (cc.Board().fen(), (0, 0, 0, 0, 0, 0)),
+        ("4k3/8/8/4P3/8/8/8/4K3 w - - 0 1", (0, 0, 0, 1, 0, 0)),
+        ("4k3/8/8/8/8/3p4/8/4K3 w - - 0 1", (0, 0, 0, 0, -1, 0)),
+        ("4k3/3p4/8/4P3/8/8/8/4K3 w - - 0 1", (0, 0, 0, 0, 0, 0)),     #d7 still guards e6
+        ("4k3/8/8/4P3/3p4/8/8/4K3 w - - 0 1", (0, 0, 0, 0, 0, 0)),     #past each other: both count
+        ("4k3/8/4P3/8/4P3/8/8/4K3 w - - 0 1", (0, 0, 0, 0, 1, 0)),     #only the front of two
+        ("4k3/7p/8/P7/8/8/8/4K3 w - - 0 1", (-1, 0, 0, 1, 0, 0)),      #no wrap round the edge
+    ]
+    for fen, expected in cases:
+        assert eval.passed_pawns(cc.Board.from_fen(fen)) == expected, fen
+
+
+def _mirrored(board):
+    placement, turn = board.fen().split()[:2]
+    flipped = "/".join(rank.swapcase() for rank in placement.split("/")[::-1])
+    return cc.Board.from_fen(f"{flipped} {'b' if turn == 'w' else 'w'} - - 0 1")
+
+
+def _random_boards(n, seed=1):
+    rng = random.Random(seed)
+    for _ in range(n):
+        board = cc.Board()
+        for _ in range(rng.randrange(6, 140)):
+            moves = board.generate_moves()
+            if not moves:
+                break
+            board.play(rng.choice(moves))
+        yield board
+
+
+#Guard: every term treats the two colours alike, and eval_board is the material
+#and square tables plus the weighted features of the phase in use.
+def test_terms_are_symmetric_and_counted():
+    seen = [False] * len(eval.TERMS)
+    for board in _random_boards(400):
+        mirror = _mirrored(board)
+        extra = 0
+        for i, (features, mid, end) in enumerate(eval.TERMS):
+            f = features(board)
+            assert features(mirror) == tuple(-x for x in f), f"{features.__name__} {board.fen()}"
+            weights = end if eval.endGame(board) else mid
+            assert len(f) == len(weights)
+            extra += sum(w * x for w, x in zip(weights, f))
+            seen[i] |= any(f)
+        assert eval.eval_board(board) == eval.score(eval.state(board)) + extra, board.fen()
+    assert all(seen)
 
 
 if __name__ == "__main__":
