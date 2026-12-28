@@ -19,9 +19,10 @@ _PATHS = {
     "nnue": ["SalmonNNUE.py", "nnue/*", "rust/*", "nets/*", "common.py"],
     #borrows minimax's search helpers, eval's piece values and SalmonNNUE's net loading
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
-             "nnue/alphabeta.py", "nnue/network.py", "nets/*", "common.py"],
+             "nnue/alphabeta.py", "nnue/rust_alphabeta.py", "nnue/rust_engine.py",
+             "nnue/network.py", "rust/*", "nets/*", "common.py"],
 }
-_EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py"]}
+_EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py", "nnue/rust_alphabeta.py"]}
 
 def engines_touched(paths):
     out = []

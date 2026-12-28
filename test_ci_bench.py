@@ -61,6 +61,24 @@ def test_nnue_signature_covers_every_position():
         stats_only = _Nnue(str(b))
         assert bench.nnue_signature(_Nnue(), stats_only) != same, str(b)
 
+#SalmonNNUEPure is measured as it plays: in Rust, never the Python fallback
+def test_pure_benchmarks_the_rust_search():
+    from nnue import rust_alphabeta
+    old = bench.REPS, bench.DEPTH, rust_alphabeta.AVAILABLE
+    bench.REPS, bench.DEPTH = 1, 2
+    try:
+        if old[2]:
+            assert bench.bench_pure()["nodes"] > 0
+            assert rust_alphabeta.nodes > 0
+        rust_alphabeta.AVAILABLE = False
+        try:
+            bench.bench_pure()
+        except SystemExit:
+            return
+        raise AssertionError("benchmarked without the Rust search")
+    finally:
+        bench.REPS, bench.DEPTH, rust_alphabeta.AVAILABLE = old
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -15,7 +15,9 @@ def _cli(diff):
 
 def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["Salmon.py"]) == ["salmon"]
-    assert matrix.engines_touched(["rust/src/lib.rs", "nnue/mcts.py"]) == ["nnue"]
+    assert matrix.engines_touched(["nnue/mcts.py"]) == ["nnue"]
+    #both NNUE engines search in the Rust extension
+    assert matrix.engines_touched(["rust/src/lib.rs"]) == ["nnue", "pure"]
     assert matrix.engines_touched(["common.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
     assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
@@ -27,12 +29,13 @@ def test_salmon_book_and_tablebase_touch_only_it():
 def test_salmon_nnue_pure_own_files_touch_only_it():
     assert matrix.engines_touched(["SalmonNNUEPure.py"]) == ["pure"]
     assert matrix.engines_touched(["nnue/alphabeta.py"]) == ["pure"]
+    assert matrix.engines_touched(["nnue/rust_alphabeta.py"]) == ["pure"]
 
 #SalmonNNUEPure borrows minimax's helpers, eval's piece values and SalmonNNUE's net
 def test_files_salmon_nnue_pure_shares_touch_both_engines():
     for p in ("minimax.py", "eval.py"):
         assert matrix.engines_touched([p]) == ["salmon", "pure"], p
-    for p in ("SalmonNNUE.py", "nnue/network.py", "nets/salmon_nnue_v3.npz", "nets/README.md"):
+    for p in ("SalmonNNUE.py", "nnue/network.py", "nnue/rust_engine.py", "nets/salmon_nnue_v3.npz", "nets/README.md"):
         assert matrix.engines_touched([p]) == ["nnue", "pure"], p
 
 def test_docs_and_training_touch_no_engine():

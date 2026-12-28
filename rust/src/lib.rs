@@ -1,7 +1,10 @@
-//Rust hot loop for SalmonNNUE: NNUE inference + PUCT MCTS, exposed to Python
-//as the `salmon_nnue_rs` extension module. Mirrors nnue/mcts.py and
-//nnue/network.py semantics exactly so the Python behavioral tests transfer.
+//Rust hot loops for the NNUE engines, exposed to Python as the
+//`salmon_nnue_rs` extension module: PUCT MCTS for SalmonNNUE (mirrors
+//nnue/mcts.py) and alpha-beta for SalmonNNUEPure (mirrors nnue/alphabeta.py), over
+//shared inference (nnue/network.py). Semantics match exactly so the Python
+//behavioral tests transfer.
 
+mod ab;
 mod mcts;
 mod net;
 mod uci;
@@ -12,6 +15,7 @@ use cozy_chess::Board;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use ab::Evaluator;
 use mcts::TreeCache;
 use net::{Accumulator, Net};
 
@@ -73,6 +77,43 @@ impl RustEngine {
         })
         .map(|r| (r.best_uci, r.sims))
         .map_err(PyValueError::new_err)
+    }
+
+    //SalmonNNUEPure's alpha-beta (ab.rs). Returns (uci, score, nodes, depth) for
+    //the deepest completed iteration. GIL released for the whole search.
+    fn search_ab(
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
+    ) -> PyResult<(String, i32, u64, u32)> {
+        let board = parse_board(fen)?;
+        let r = py.detach(|| ab::best_move(&self.net, &board, &history, max_depth, movetime_s));
+        Ok((r.best_uci, r.score, r.nodes, r.depth))
+    }
+
+    //Parity hook: alphabeta.negamax with a full window, as (score, nodes).
+    fn ab_value(
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32, delta: bool,
+        use_tt: bool,
+    ) -> PyResult<(i32, u64)> {
+        let board = parse_board(fen)?;
+        Ok(py.detach(|| {
+            let mut search = ab::Search::new(&self.net, &history, delta, use_tt);
+            let score = search.value(&board, depth);
+            (score, search.nodes)
+        }))
+    }
+
+    //Parity hook: Net.eval_cp of the child after `uci_move`, reached
+    //incrementally, from the child's side to move.
+    fn ab_eval_after(&self, fen: &str, uci_move: &str) -> PyResult<i32> {
+        let board = parse_board(fen)?;
+        let mv = uci::legal_moves(&board)
+            .into_iter()
+            .find(|&m| uci::to_uci(&board, m) == uci_move)
+            .ok_or_else(|| PyValueError::new_err(format!("illegal move {}", uci_move)))?;
+        let mut after = board.clone();
+        after.play_unchecked(mv);
+        let acc = self.net.child(&self.net.root(&board), &board, mv, &after);
+        Ok(self.net.eval(&acc, after.side_to_move()))
     }
 
     //Test/debug hook: (arena_len, root_visits) of the tree cached by the last

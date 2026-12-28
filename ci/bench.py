@@ -66,8 +66,11 @@ def bench_salmon():
 
 
 def bench_pure():
-    from nnue import alphabeta
-    return bench_alphabeta(alphabeta, net=default_net())
+    from nnue import rust_alphabeta, rust_engine
+    if not rust_alphabeta.AVAILABLE:
+        sys.exit("salmon_nnue_rs has no search_ab; refusing to benchmark the Python fallback")
+    engine = rust_engine.make_engine(default_net(), tree_reuse=False)
+    return bench_alphabeta(rust_alphabeta, engine=engine)
 
 
 def default_net():

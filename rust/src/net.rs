@@ -200,6 +200,12 @@ impl Net {
 
     //Value in (0,1) from stm's view + the clipped 512 concat (stm-first).
     pub fn value_and_x(&self, acc: &Accumulator, stm: Color) -> (f64, [f32; CONCAT]) {
+        let (logit, x) = self.value_logit_and_x(acc, stm);
+        (1.0 / (1.0 + (-logit).exp()), x)
+    }
+
+    //The value head before its sigmoid (x400 is centipawns), and the concat.
+    pub fn value_logit_and_x(&self, acc: &Accumulator, stm: Color) -> (f64, [f32; CONCAT]) {
         let me = stm as usize;
         let mut x = [0f32; CONCAT];
         for i in 0..ACC {
@@ -220,8 +226,7 @@ impl Net {
                 acc_v += h * self.v_w[j];
             }
         }
-        let value = 1.0 / (1.0 + (-(acc_v as f64 + self.v_b)).exp());
-        (value, x)
+        (acc_v as f64 + self.v_b, x)
     }
 
     pub fn logit(&self, x: &[f32; CONCAT], policy_idx: usize) -> f32 {

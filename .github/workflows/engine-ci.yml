@@ -103,11 +103,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y stockfish
       - run: pip install -r requirements.txt -r engine/requirements.txt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
-        if: matrix.engine == 'nnue'
+        if: matrix.engine == 'nnue' || matrix.engine == 'pure'
         with:
           workspaces: engine/rust
       - name: Build Rust engine
-        if: matrix.engine == 'nnue'
+        if: matrix.engine == 'nnue' || matrix.engine == 'pure'
         run: |
           pip install maturin
           cd engine/rust && maturin build --release
@@ -123,8 +123,6 @@ jobs:
           GAUNTLET_RESULTS: results/${{ matrix.engine }}-${{ matrix.ref }}-${{ matrix.anchor }}.jsonl
         run: |
           mkdir -p results
-          #SalmonNNUEPure was SalmonPure.py, which a base from before the rename still has
-          [ -f "$GAUNTLET_ENGINE" ] || GAUNTLET_ENGINE=${GAUNTLET_ENGINE/SalmonNNUEPure/SalmonPure}
           #one game per physical core
           export GAUNTLET_WORKERS=$(lscpu -p=Core | grep -v '^#' | sort -u | wc -l)
           echo "workers=$GAUNTLET_WORKERS cpu=$(lscpu | sed -n 's/^Model name: *//p')"
@@ -152,7 +150,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  #v2.9.3
-        if: contains(fromJSON(needs.changes.outputs.engines), 'nnue')
+        if: contains(fromJSON(needs.changes.outputs.engines), 'nnue') || contains(fromJSON(needs.changes.outputs.engines), 'pure')
         with:
           workspaces: |
             rust
@@ -168,7 +166,7 @@ jobs:
             python -m venv "venv-$ref"
             py=$GITHUB_WORKSPACE/venv-$ref/bin/python
             "$py" -m pip install -r "$root/requirements.txt"
-            if [[ $engines == *nnue* ]]; then
+            if [[ $engines == *nnue* || $engines == *pure* ]]; then
               "$py" -m pip install maturin
               (cd "$root/rust" && "$py" -m maturin build --release -i "$py")
               "$py" -m pip install "$root"/rust/target/wheels/*.whl
