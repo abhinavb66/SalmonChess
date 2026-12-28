@@ -39,7 +39,8 @@ def test_endgame_detection():
 
 #Guard: the score carried through update() must equal a full recompute after
 #every legal move, with the special moves and the table switch all exercised.
-def _check_every_move(board, seen_kinds):
+#`children` compares the whole evaluation after each move too, which is slow.
+def _check_every_move(board, seen_kinds, children=False):
     state = eval.state(board)
     assert eval.evaluate(state, board) == eval.eval_board(board), board.fen()
     was_end = eval.endGame(board)
@@ -48,7 +49,8 @@ def _check_every_move(board, seen_kinds):
         child.play(move)
         updated = eval.update(state, board, move)
         assert updated == eval.state(child), f"{board.fen()} {move}"
-        assert eval.evaluate(updated, child) == eval.eval_board(child), f"{board.fen()} {move}"
+        if children:
+            assert eval.evaluate(updated, child) == eval.eval_board(child), f"{board.fen()} {move}"
         piece, target = board.piece_on(move.from_square), board.piece_on(move.to_square)
         fs, ts = int(move.from_square), int(move.to_square)
         if target is not None and board.color_on(move.to_square) == board.side_to_move():
@@ -70,7 +72,7 @@ def test_incremental_matches_recompute():
         "4k3/8/8/8/8/8/1p6/R2QK2R b - - 0 1",           #promotion back out of the endgame
     ]
     for fen in fens:
-        _check_every_move(cc.Board.from_fen(fen), seen_kinds)
+        _check_every_move(cc.Board.from_fen(fen), seen_kinds, children=True)
     rng = random.Random(0)
     for _ in range(60):
         board = cc.Board()
@@ -102,20 +104,38 @@ def test_passed_pawn_features():
         assert eval.passed_pawns(cc.Board.from_fen(fen)) == expected, fen
 
 
-#Guard: squares each knight, bishop, rook and queen attacks, less its own men's
-#and those enemy pawns cover, counted from a typical 4, 6, 7 and 13.
+#Guard: squares each bishop, rook and queen attacks, less its own men's and those
+#enemy pawns cover, counted from a typical 6, 7 and 13.
 def test_mobility_features():
     cases = [
-        (cc.Board().fen(), (0, 0, 0, 0)),
-        ("7k/8/8/8/3N4/8/8/K7 w - - 0 1", (4, 0, 0, 0)),             #all 8 squares
-        ("7k/3p4/8/8/3N4/8/8/K7 w - - 0 1", (2, 0, 0, 0)),          #d7 pawn covers c6, e6
-        ("7k/8/8/8/8/8/8/KN6 w - - 0 1", (-1, 0, 0, 0)),             #three squares from b1
-        ("6k1/8/8/8/3B4/8/8/K7 w - - 0 1", (0, 6, 0, 0)),            #12: its own king has a1
-        ("7k/8/8/8/3r4/8/8/K7 w - - 0 1", (0, 0, -7, 0)),            #Black's counts against
-        ("6k1/8/8/8/3Q4/8/8/K7 w - - 0 1", (0, 0, 0, 13)),
+        (cc.Board().fen(), (0, 0, 0)),
+        ("6k1/8/8/8/3B4/8/8/K7 w - - 0 1", (6, 0, 0)),               #12: its own king has a1
+        ("6k1/3p4/8/8/3B4/8/8/K7 w - - 0 1", (6, 0, 0)),             #d7 pawn covers nothing it uses
+        ("6k1/4p3/8/8/3B4/8/8/K7 w - - 0 1", (5, 0, 0)),             #e7 pawn covers f6, not beyond
+        ("6k1/8/8/8/8/8/8/KB6 w - - 0 1", (1, 0, 0)),                #a2 and the long diagonal
+        ("7k/8/8/8/3r4/8/8/K7 w - - 0 1", (0, -7, 0)),               #Black's counts against
+        ("6k1/8/8/8/3Q4/8/8/K7 w - - 0 1", (0, 0, 13)),
+        ("7k/8/8/8/3N4/8/8/K7 w - - 0 1", (0, 0, 0)),                #knights are left out
     ]
     for fen, expected in cases:
         assert eval.mobility(cc.Board.from_fen(fen)) == expected, fen
+
+
+#Guard: knights, bishops, rooks and queens, White's minus Black's.
+def test_piece_counts():
+    assert eval.piece_counts(cc.Board()) == (0, 0, 0, 0)
+    board = cc.Board.from_fen("rnbqk3/pppp4/8/8/8/8/PPPP4/1NB1KBNR w - - 0 1")
+    assert eval.piece_counts(board) == (1, 1, 0, -1)
+
+
+#A minor piece belongs in the centre rather than a corner in both phases, whatever
+#the fitted terms add. (Mobility once paid an endgame knight to sit in the corner.)
+def test_minor_pieces_prefer_the_centre():
+    for queens in ("", "q"):
+        for piece in "NB":
+            corner = eval.eval_board(cc.Board.from_fen(f"1k5{queens or '1'}/1p6/8/8/8/8/6P1/{piece}4{queens.upper() or '1'}K1 w - - 0 1"))
+            centre = eval.eval_board(cc.Board.from_fen(f"1k5{queens or '1'}/1p6/8/8/4{piece}3/8/6P1/5{queens.upper() or '1'}K1 w - - 0 1"))
+            assert centre > corner, f"{piece} {queens}: centre {centre}, corner {corner}"
 
 
 def _mirrored(board):

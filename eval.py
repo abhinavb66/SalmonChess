@@ -175,7 +175,10 @@ def eval_board(board):
 
 #Positional terms. Each is a count, White's minus Black's, with its own weights
 #for the two phases; rust/src/classic.rs mirrors them. The weights were fitted
-#to self-play games by tools/fit_eval.py.
+#to self-play games by tools/fit_eval.py: passed pawns alone, then mobility and
+#piece counts together, because a wrong piece value shows up as a false mobility
+#weight. The queen's endgame mobility was noise too: it is 0, and the others were
+#fitted without it.
 
 _FILES = [0x0101010101010101 << f for f in range(8)]
 _ADJACENT = [(_FILES[f - 1] if f else 0) | (_FILES[f + 1] if f < 7 else 0) for f in range(8)]
@@ -216,22 +219,20 @@ def _pawn_attacks(pawns, side):
     return (pawns & _NOT_A) >> 9 | (pawns & _NOT_H) >> 7
 
 def _attacks(piece, sq, blockers):
-    if piece == cc.Piece.Knight:
-        return int(cc.get_knight_moves(sq))
     if piece == cc.Piece.Bishop:
         return int(cc.get_bishop_moves(sq, blockers))
     if piece == cc.Piece.Rook:
         return int(cc.get_rook_moves(sq, blockers))
     return int(cc.get_bishop_moves(sq, blockers)) | int(cc.get_rook_moves(sq, blockers))
 
-_MOBILE = ((cc.Piece.Knight, 4), (cc.Piece.Bishop, 6), (cc.Piece.Rook, 7), (cc.Piece.Queen, 13))
+_MOBILE = ((cc.Piece.Bishop, 6), (cc.Piece.Rook, 7), (cc.Piece.Queen, 13))
 
 #Squares each kind of piece can use (not its own side's, not covered by an enemy
-#pawn) beyond a typical number for it.
+#pawn) beyond a typical number for it. Not knights: their fitted weight was noise.
 def mobility(board):
     pawns = _pawns(board)
     blockers = board.occupied()
-    counts = [0] * 4
+    counts = [0] * 3
     for side, color, sign in ((0, cc.Color.White, 1), (1, cc.Color.Black, -1)):
         free = ~(int(board.colors(color)) | _pawn_attacks(pawns[1 - side], 1 - side))
         for i, (piece, typical) in enumerate(_MOBILE):
@@ -239,10 +240,18 @@ def mobility(board):
                 counts[i] += sign * ((_attacks(piece, sq, blockers) & free).bit_count() - typical)
     return tuple(counts)
 
+_PIECES = (cc.Piece.Knight, cc.Piece.Bishop, cc.Piece.Rook, cc.Piece.Queen)
+
+#Knights, bishops, rooks and queens, to correct piece_values for each phase.
+def piece_counts(board):
+    return tuple(len(board.colored_pieces(cc.Color.White, piece)) - len(board.colored_pieces(cc.Color.Black, piece))
+                 for piece in _PIECES)
+
 #(features, middlegame weights, endgame weights)
 TERMS = [
     (passed_pawns, (-11, -18, -13, 2, 39, 40), (22, 13, 22, 40, 74, 74)),
-    (mobility, (-3, 3, 6, 2), (-16, 2, 4, -6)),
+    (mobility, (4, 6, 2), (5, 1, 0)),
+    (piece_counts, (-20, 12, 23, 65), (-51, -25, 22, -11)),
 ]
 
 #terms that depend on the pawns alone are cached on them

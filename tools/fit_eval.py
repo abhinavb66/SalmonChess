@@ -1,13 +1,15 @@
-#Fit the weights of one of eval.TERMS to Salmon's own games. Needs the Rust
+#Fit the weights of some of eval.TERMS to Salmon's own games. Needs the Rust
 #extension, numpy and Stockfish ($STOCKFISH_PATH).
 #  python3 tools/fit_eval.py openings openings.fen
 #  python3 tools/fit_eval.py play openings.fen games.jsonl
 #  python3 tools/fit_eval.py fit passed_pawns games.jsonl
+#  python3 tools/fit_eval.py fit mobility,piece_counts games.jsonl
 #The first two write 8000 balanced openings, then play one quick self-play game
 #from each and keep up to 12 quiet positions, labelled with the game's result and
 #a Stockfish score. play resumes where it stopped. fit solves a logistic
-#regression for the term's weights with every other term as it stands, holding
-#out every fifth game.
+#regression for the named terms' weights with every other term as it stands,
+#holding out every fifth game, and prints each weight's 95% range. Fit terms that
+#overlap together: alone, one takes the blame for the other's error.
 
 import json
 import math
@@ -121,11 +123,15 @@ def sigmoid(z):
     return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
 
 
-def fit(name, paths, ridge=20.0):
-    index = [features.__name__ for features, _, _ in eval.TERMS].index(name)
-    features, mid, _ = eval.TERMS[index]
-    n = len(mid)
-    eval.TERMS[index] = (features, (0,) * n, (0,) * n)
+def fit(names, paths, ridge=20.0):
+    known = [features.__name__ for features, _, _ in eval.TERMS]
+    terms, labels = [], []
+    for name in names.split(","):
+        features, mid, _ = eval.TERMS[known.index(name)]
+        eval.TERMS[known.index(name)] = (features, (0,) * len(mid), (0,) * len(mid))
+        terms.append(features)
+        labels += [f"{name}[{i}]" for i in range(len(mid))]
+    n = len(labels)
     X, base, result, engine, held = [], [], [], [], []
     for path in paths:
         with open(path) as f:
@@ -133,7 +139,7 @@ def fit(name, paths, ridge=20.0):
                 row = json.loads(line)
                 for fen, cp in row["positions"]:
                     board = cc.Board.from_fen(fen)
-                    counts = list(features(board))
+                    counts = [x for features in terms for x in features(board)]
                     X.append([0] * n + counts if eval.endGame(board) else counts + [0] * n)
                     base.append(eval.eval_board(board))
                     result.append(row["result"])
@@ -154,11 +160,12 @@ def fit(name, paths, ridge=20.0):
     R = ridge * k * k * np.eye(2 * n)
     for _ in range(40):
         p = sigmoid(offset + A @ weights)
-        step = np.linalg.solve((A * (p * (1 - p))[:, None]).T @ A + R,
-                               A.T @ (p - target[train]) + R @ weights)
+        H = (A * (p * (1 - p))[:, None]).T @ A + R
+        step = np.linalg.solve(H, A.T @ (p - target[train]) + R @ weights)
         weights -= step
         if np.abs(step).max() < 1e-6:
             break
+    margin = 1.96 * np.sqrt(np.diag(np.linalg.inv(H)))
     weights = np.rint(weights)
 
     def loss(w, mask):
@@ -167,8 +174,9 @@ def fit(name, paths, ridge=20.0):
 
     print(f"{len(target)} positions, {held.sum()} held out, k = 1/{1 / k:.0f} cp")
     print(f"held-out loss {loss(np.zeros(2 * n), held):.5f} -> {loss(weights, held):.5f}")
-    print("middlegame", tuple(int(w) for w in weights[:n]))
-    print("endgame   ", tuple(int(w) for w in weights[n:]))
+    print(f"{'':20} {'middlegame':>12} {'endgame':>12}")
+    for i, label in enumerate(labels):
+        print(f"{label:20}" + "".join(f" {weights[j]:+5.0f} ± {margin[j]:4.0f}" for j in (i, n + i)))
 
 
 if __name__ == "__main__":
