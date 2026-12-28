@@ -3,10 +3,14 @@ import json
 import sys
 from fnmatch import fnmatch
 
+#The same Stockfish levels for every engine: a rating shifts with the opponents
+#(the Python Salmon rated ~2020 against 1800-2200 but ~2360 against these), so
+#engines measured against different ones can't be compared.
+ANCHORS = [2300, 2500, 2700]
 ENGINES = {
-    "salmon": {"script": "Salmon.py", "anchors": [2300, 2500, 2700]},
-    "nnue": {"script": "SalmonNNUE.py", "anchors": [2100, 2300, 2500]},
-    "pure": {"script": "SalmonNNUEPure.py", "anchors": [2100, 2300, 2500]},
+    "salmon": {"script": "Salmon.py", "anchors": ANCHORS},
+    "nnue": {"script": "SalmonNNUE.py", "anchors": ANCHORS},
+    "pure": {"script": "SalmonNNUEPure.py", "anchors": ANCHORS},
 }
 #Games per (engine, ref, anchor) job. Measured on the first run (2026-12-20,
 #2 workers, 1 s/move): 60 games took 29-45 min on most runners but up to 71 min

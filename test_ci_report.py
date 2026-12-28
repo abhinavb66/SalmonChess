@@ -85,14 +85,14 @@ def test_load_gauntlet_skips_bad_lines_and_names():
         assert report.load_gauntlet(d) == {("salmon", "pr"): {1800: [1.0]}}
 
 def test_render_nnue():
-    g = {(("nnue", ref)): {a: _scores(2, 1) for a in (2100, 2300, 2500)} for ref in ("pr", "base")}
-    g[("nnue", "pr")][2100] = [1.0, 0.5]  #a draw keeps its half point
+    g = {(("nnue", ref)): {a: _scores(2, 1) for a in ANCHORS} for ref in ("pr", "base")}
+    g[("nnue", "pr")][ANCHORS[0]] = [1.0, 0.5]  #a draw keeps its half point
     bench = {"pr": [{"nnue": {"sims_per_s": 50000.0, "signature": "b"}, "cpu": "X"}],
              "base": [{"nnue": {"sims_per_s": 40000.0, "signature": "a"}, "cpu": "X"}]}
     md, ok = report.render(["nnue"], g, bench, 2, "abc1234")
     assert ok and "### SalmonNNUE (Rust, 1 s/move)" in md and "### Salmon (" not in md
     assert "+25%" in md and "50.0k" in md and "changed (main a → PR b)" in md
-    assert "2500 1/2" in md and "2100 1.5/2" in md and "Games: 12/12" in md
+    assert "%d 1/2" % ANCHORS[1] in md and "%d 1.5/2" % ANCHORS[0] in md and "Games: 12/12" in md
 
 def test_render_pure():
     g = {("pure", ref): {a: _scores(2, 1) for a in matrix.ENGINES["pure"]["anchors"]} for ref in ("pr", "base")}

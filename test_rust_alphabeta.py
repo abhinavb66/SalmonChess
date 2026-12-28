@@ -8,6 +8,7 @@ import time
 import cozy_chess as cc
 import numpy as np
 
+import minimax
 import SalmonNNUEPure
 from common import to_uci, from_uci
 from nnue import alphabeta, network, rust_alphabeta, rust_engine
@@ -135,6 +136,26 @@ def test_mate_distance_through_table():
     score = alphabeta.negamax(board, Accumulator.from_board(NET, board), NET, 4, -INF, INF)
     rs = _engine().ab_value(fen, [], 4, True, True)
     assert (score, alphabeta.nodes) == rs, f"{(score, alphabeta.nodes)} != {rs}"
+
+
+#A full table forgets the same positions in both languages.
+def test_table_limit_parity():
+    if not rust_alphabeta.AVAILABLE:
+        return _skip()
+    fen = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"
+    board, engine, unlimited = cc.Board.from_fen(fen), _engine(), minimax.TT_LIMIT
+    seen = set()
+    try:
+        for size in (7, 30, unlimited):
+            minimax.TT_LIMIT = size
+            alphabeta.reset()
+            score = alphabeta.negamax(board, Accumulator.from_board(NET, board), NET, 4, -INF, INF)
+            got = engine.ab_value(fen, [], 4, True, True, size)
+            assert (score, alphabeta.nodes) == got, f"size {size}: {(score, alphabeta.nodes)} != {got}"
+            seen.add(got[1])
+    finally:
+        minimax.TT_LIMIT = unlimited
+    assert len(seen) == 3           #or the small tables never filled
 
 
 def test_history_parity():
