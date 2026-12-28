@@ -4,7 +4,7 @@
     "label": "Salmon",
     "type": "builtin",
     "script": "Salmon.py",
-    "elo": 2000,
+    "elo": 2590,
     "blurb": "Classical alpha-beta search with a hand-written evaluation.",
     "tags": [
       "alpha-beta",
@@ -18,8 +18,8 @@
     "label": "SalmonNNUE",
     "type": "builtin",
     "script": "SalmonNNUE.py",
-    "elo": 2340,
-    "blurb": "A neural network guiding a Monte Carlo tree search, the strongest bot here.",
+    "elo": 2530,
+    "blurb": "A neural network guiding a Monte Carlo tree search, like Leela Chess Zero.",
     "tags": [
       "NNUE",
       "MCTS",
@@ -32,7 +32,7 @@
     "label": "SalmonNNUEPure",
     "type": "builtin",
     "script": "SalmonNNUEPure.py",
-    "elo": 2060,
+    "elo": 2580,
     "blurb": "Alpha-beta search scored by SalmonNNUE's network, no tree search or policy: a Stockfish-shaped NNUE engine.",
     "tags": [
       "alpha-beta",

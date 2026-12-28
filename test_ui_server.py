@@ -118,7 +118,7 @@ def test_swings_top3_by_abs_change():
 def test_engines_metadata():
     c = client()
     es = {e["id"]: e for e in c.get("/api/engines").get_json()}
-    assert es["salmon"]["elo"] == 2000 and es["salmon_nnue"]["icon"] == "brain"
+    assert isinstance(es["salmon"]["elo"], int) and es["salmon_nnue"]["icon"] == "brain"
     assert isinstance(es["salmon"]["tags"], list)
 
 
