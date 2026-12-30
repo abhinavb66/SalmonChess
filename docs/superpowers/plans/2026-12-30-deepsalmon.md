@@ -116,3 +116,14 @@ reported as about +50 when accepted. Aspiration windows were checked further
 because +119 is far more than usual. Identical versions scored +8 (-18 to +33,
 500 games), so the runner is fair, and at a fixed depth of 7 the gain is only +24
 (+3 to +45, 700 games). The rest appears only when the clock cuts searches short.
+
+## Result at 1 second a move
+
+The real engine scripts over UCI, 40 games each from `openings.txt`, one game per
+core. No game was adjudicated.
+
+| Opponent | Wins | Draws | Losses | Elo | 95% CI |
+|---|---|---|---|---|---|
+| Salmon | 35 | 5 | 0 | +470 | +363 to +726 |
+| SalmonNNUEPure | 39 | 1 | 0 | +759 | at least +569 |
+| SalmonNNUE | 39 | 1 | 0 | +759 | at least +569 |

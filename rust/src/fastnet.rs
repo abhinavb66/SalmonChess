@@ -1,8 +1,9 @@
 //SalmonNNUE's value head in integers, for DeepSalmon, which evaluates every
 //position it searches. net.rs keeps its accumulator in f32; here it is i16 and
-//updated for all of a move's changes at once, about three times as fast overall.
-//Approximate like net.rs's int8 path: the L1 weights are quantized the same way,
-//and accumulator weights are rounded to 1/(127 << shift).
+//updated for all of a move's changes at once, which let the search visit about 1.6
+//times as many positions. Approximate like net.rs's int8 path, with the same
+//quantized L1 weights but their average rounding error taken out, and with
+//accumulator weights rounded to 1/(127 << shift).
 
 use cozy_chess::{Board, Color, Move, Piece};
 
