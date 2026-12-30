@@ -144,9 +144,6 @@ fn search_score(score: i32, ply: usize) -> i32 {
 
 const HISTORY_LIMIT: i32 = 16_384;
 
-const T_FUT: bool = true;
-const T_HISTPR: bool = true;
-
 //Moves a history score towards +-HISTORY_LIMIT, less the closer it already is.
 fn nudge(slot: &mut i16, bonus: i32) {
     *slot += (bonus - *slot as i32 * bonus.abs() / HISTORY_LIMIT) as i16;
@@ -811,7 +808,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
             }
         }
-        if ply as i32 > 3 * 24 {
+        if ply > 72 {
             extension = extension.min(0);
         }
 
@@ -836,16 +833,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                         skip_quiets = true;
                         continue;
                     }
-                    if T_FUT && !in_check && reduced <= 7 && eval + 150 + 90 * reduced <= alpha {
-                        skip_quiets = true;
-                        continue;
-                    }
-                    if T_HISTPR && reduced <= 4 && history < -4000 * (reduced + 1) {
-                        continue;
-                    }
-                    if reduced <= 8
-                        && !see_ge(&self.line[ply].board, mv, -25 * reduced * reduced)
-                    {
+                    if reduced <= 8 && !see_ge(&self.line[ply].board, mv, -25 * reduced * reduced) {
                         continue;
                     }
                 } else if depth <= 8 && order < 0

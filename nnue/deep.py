@@ -544,12 +544,8 @@ class _Search:
             if prune and best > -MATE_THRESHOLD:
                 reduced = max(depth - _div(reduction, 1024), 0)
                 if quiet:
-                    if (len(tried) >= (6 + 2 * depth * depth) // (2 - improving)
-                            or (not in_check and reduced <= 7
-                                and eval + 150 + 90 * reduced <= alpha)):
+                    if len(tried) >= (6 + 2 * depth * depth) // (2 - improving):
                         here.skip_quiets = True
-                        continue
-                    if reduced <= 4 and history < -4000 * (reduced + 1):
                         continue
                     if reduced <= 8 and not see_ge(board, move, -25 * reduced * reduced):
                         continue

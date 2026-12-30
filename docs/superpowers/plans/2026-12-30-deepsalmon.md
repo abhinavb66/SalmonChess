@@ -94,15 +94,20 @@ Add in this order, each with a match against the previous best: table kept betwe
 | Null move again, with the rules above | +8 | -11 to +27 | 1000 | 15 | yes |
 | Aspiration windows | +119 | +92 to +148 | 500 | 15 | yes |
 | Late move pruning, wider margins | +121 | +74 to +174 | 152 | 15 | yes |
-| Futility, wider margins | +2 | -19 to +23 | 800 | 15 | retest |
+| Futility, wider margins | +2 | -19 to +23 | 800 | 15 | no |
 | Skipping moves that lose material | +23 | +2 to +44 | 800 | 15 | yes |
 | Check extensions | -0 | -20 to +20 | 800 | 15 | no |
 | Internal iterative reduction | -22 | -46 to +2 | 556 | 15 | no |
 | Correction history | +76 | +40 to +114 | 250 | 15 | yes |
-| History pruning | +0 | -21 to +22 | 800 | 15 | retest |
+| History pruning | +0 | -21 to +22 | 800 | 15 | no |
 | Razoring | +15 | -8 to +38 | 600 | 15 | yes |
 | Evaluation fading towards the fifty-move limit | -58 | -97 to -22 | 234 | 15 | no |
 | Singular extensions | +30 | +5 to +55 | 600 | 40 | yes |
+| Futility and history pruning again, together | -6 | -30 to +17 | 600 | 60 | no |
+| Salmon's hand-written evaluation instead of the network | +2 | -31 to +35 | 400 | 40 | - |
+
+Overall, on the same runner at 100 ms a move, 100 games each: 97 wins, 3 draws and
+no losses against Salmon, and 100 wins against SalmonNNUEPure.
 
 A match that stops early overstates the gain: by simulation, a true +40 is
 reported as about +50 when accepted. Aspiration windows were checked further
