@@ -91,3 +91,12 @@ Add in this order, each with a match against the previous best: table kept betwe
 | Table in quiescence | +73 | +37 to +110 | 256 | 15 | yes |
 | Continuation history | +54 | +23 to +86 | 372 | 15 | yes |
 | Capture history | -11 | -33 to +11 | 800 | 15 | no |
+| Null move again, with the rules above | +8 | -11 to +27 | 1000 | 15 | yes |
+| Aspiration windows | +119 | +92 to +148 | 500 | 15 | yes |
+| Late move pruning, wider margins | +121 | +74 to +174 | 152 | 15 | yes |
+
+A match that stops early overstates the gain: by simulation, a true +40 is
+reported as about +50 when accepted. Aspiration windows were checked further
+because +119 is far more than usual. Identical versions scored +8 (-18 to +33,
+500 games), so the runner is fair, and at a fixed depth of 7 the gain is only +24
+(+3 to +45, 700 games). The rest appears only when the clock cuts searches short.
