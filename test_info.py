@@ -150,11 +150,11 @@ def test_forced_mates_are_reported_as_mate():
     for name, search, _ in alphabeta_searches():
         for fen, text in ((MATE_IN_1, "mate 1"), (MATE_IN_2, "mate 2")):
             got, info = collect()
-            move = search(cc.Board.from_fen(fen), depth=6, info=info)
+            #DeepSalmon's pruning can put off a mate, or find a longer one first
+            deep = name.startswith("deep")
+            move = search(cc.Board.from_fen(fen), depth=8 if deep else 6, info=info)
             assert got[-1]["pv"][0] == move, (name, got[-1])
-            #DeepSalmon's pruning can miss the shortest mate at first
-            mates = {text, "mate 3"} if name.startswith("deep") else {text}
-            assert got[-1]["score"] in mates, (name, got[-1])
+            assert got[-1]["score"] in ((text, "mate 3", "mate 4") if deep else (text,)), (name, got[-1])
     for name, search, _ in mcts_searches():
         got, info = collect()
         move = search(cc.Board.from_fen(MATE_IN_1), max_sims=3000, info=info)

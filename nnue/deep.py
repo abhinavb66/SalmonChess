@@ -137,7 +137,6 @@ class Engine:
     def clear(self):
         self.table = Table(self.table_mb)
         self.quiet = Scores()           #(side, from, to)
-        self.capture = Scores()         #(piece, to, victim)
         self.follow = Scores()          #(plies ago, its piece, its to, piece, to)
         self.correction = Scores()      #(side, which key, key)
 
@@ -314,15 +313,14 @@ class _Search:
         return max(-EVAL_LIMIT, min(EVAL_LIMIT, self.evaluator.eval(here.state, here.board)))
 
     #The evaluation as the search uses it: moved by what searches of similar
-    #positions found, and towards a draw as the fifty-move rule approaches
+    #positions found
     def adjusted(self, ply, raw):
         if not self.engine.selective:
             return raw
         board, table = self.line[ply].board, self.engine.correction
-        score = _div(raw * (200 - board.halfmove_clock), 200)
         side = _side(board)
-        score += _div(sum(table[side, i, key] for i, key in enumerate(_correction_keys(board))), 192)
-        return max(-EVAL_LIMIT, min(EVAL_LIMIT, score))
+        errors = sum(table[side, i, key] for i, key in enumerate(_correction_keys(board)))
+        return max(-EVAL_LIMIT, min(EVAL_LIMIT, raw + _div(errors, 192)))
 
     def learn_correction(self, ply, depth, error):
         board = self.line[ply].board
@@ -374,9 +372,8 @@ class _Search:
             if _is_quiet(board, move):
                 quiet.append([0, move])
                 continue
-            piece, victim = int(board.piece_on(move.from_square)), _victim(board, move)
-            noisy.append([NOISY + 32 * _noisy_gain(board, move) - _VALUE[piece] // 8
-                          + engine.capture[piece, int(move.to_square), victim], move])
+            piece = int(board.piece_on(move.from_square))
+            noisy.append([NOISY + 32 * _noisy_gain(board, move) - _VALUE[piece] // 8, move])
         while noisy:
             score, move = _take_best(noisy)
             if engine.selective and not see_ge(board, move, 0):
@@ -459,8 +456,6 @@ class _Search:
             self.nodes += 1
             return 0
         in_check = len(board.checkers()) > 0
-        if selective and in_check and depth <= 0:
-            depth = 1
         if depth <= 0 or ply >= MAX_PLY:
             return self.quiescence(ply, alpha, beta)
         self.tick()
@@ -517,9 +512,6 @@ class _Search:
                 self.path.pop()
                 if score >= beta:
                     return beta if score >= MATE_THRESHOLD else score
-
-        if selective and depth >= 4 and not first and not excluded and (pv or cut):
-            depth -= 1
 
         #Is the table's move the only good one? Then look at it more deeply.
         extension = 0
@@ -605,24 +597,24 @@ class _Search:
                                _pack(best_move) if best_move else 0, bound)
         return best
 
-    #The last move tried caused a cutoff: try it earlier next time, and the moves
-    #tried before it later
+    #The last move tried caused a cutoff. If it is quiet, try it earlier next time,
+    #and the quiet moves tried before it later.
     def remember(self, ply, depth, tried):
         engine, here = self.engine, self.line[ply]
         board, best = here.board, tried[-1]
-        best_quiet = _is_quiet(board, best)
-        if best_quiet and here.killers[0] != _pack(best):
+        if not _is_quiet(board, best):
+            return
+        if here.killers[0] != _pack(best):
             here.killers = _pack(best), here.killers[0]
         for move in tried:
+            if not _is_quiet(board, move):
+                continue
             bonus = max(0, min(1700, 170 * depth - 100)) * (1 if move is best else -1)
             piece, to = int(board.piece_on(move.from_square)), int(move.to_square)
-            if not _is_quiet(board, move):
-                engine.capture.nudge((piece, to, _victim(board, move)), bonus)
-            elif best_quiet:
-                engine.quiet.nudge((_side(board), int(move.from_square), to), bonus)
-                for back in range(min(ply, 1) + 1):
-                    if moved := self.line[ply - back].moved:
-                        engine.follow.nudge((back, *moved, piece, to), bonus)
+            engine.quiet.nudge((_side(board), int(move.from_square), to), bonus)
+            for back in range(min(ply, 1) + 1):
+                if moved := self.line[ply - back].moved:
+                    engine.follow.nudge((back, *moved, piece, to), bonus)
 
     #One depth, first with a narrow window around the last score
     def search_root(self, depth, last):

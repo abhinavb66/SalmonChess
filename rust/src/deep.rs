@@ -144,26 +144,8 @@ fn search_score(score: i32, ply: usize) -> i32 {
 
 const HISTORY_LIMIT: i32 = 16_384;
 
-const T_NULL: bool = true;
-const T_LMR: bool = true;
-const T_RFP: bool = true;
-const T_LMP: bool = true;
 const T_FUT: bool = true;
-const T_SEEORD: bool = true;
-const T_QSSEE: bool = true;
-const T_QSFUT: bool = true;
-const T_QSTT: bool = true;
-const T_SEEPR: bool = true;
-const T_CHECKEXT: bool = true;
-const T_IIR: bool = true;
-const T_SINGULAR: bool = true;
-const T_CONT: bool = true;
-const T_CAPH: bool = true;
-const T_CORR: bool = true;
-const T_RAZOR: bool = true;
 const T_HISTPR: bool = true;
-const T_ASP: bool = true;
-const T_FIFTY: bool = true;
 
 //Moves a history score towards +-HISTORY_LIMIT, less the closer it already is.
 fn nudge(slot: &mut i16, bonus: i32) {
@@ -177,7 +159,6 @@ const CORRECTIONS: usize = 1 << 14;
 //What earlier searches learned about moves, for ordering. Kept between turns.
 struct Memory {
     quiet: [[[i16; 64]; 64]; 2],        //[side][from][to]
-    capture: [[[i16; 6]; 64]; 6],       //[piece][to][victim]
     follow: [[[PieceTo; 64]; 6]; 2],    //[one or two plies ago][its piece][its to]
     correction: [[[i16; CORRECTIONS]; 3]; 2],
 }
@@ -294,7 +275,6 @@ impl Engine {
             table: Table::new(table_mb),
             memory: Box::new(Memory {
                 quiet: [[[0; 64]; 64]; 2],
-                capture: [[[0; 6]; 64]; 6],
                 follow: [[[[[0; 64]; 6]; 64]; 6]; 2],
                 correction: [[[0; CORRECTIONS]; 3]; 2],
             }),
@@ -474,22 +454,16 @@ impl<'a, E: Evaluator> Search<'a, E> {
     }
 
     //The evaluation as the search uses it: moved by what searches of similar
-    //positions found, and towards a draw as the fifty-move rule approaches.
+    //positions found.
     fn adjusted(&self, ply: usize, raw: i32) -> i32 {
         if !self.engine.selective {
             return raw;
         }
         let board = &self.line[ply].board;
-        let mut score = raw;
-        if T_FIFTY {
-            score = score * (200 - board.halfmove_clock() as i32) / 200;
-        }
-        if T_CORR {
-            let table = &self.engine.memory.correction[board.side_to_move() as usize];
-            let keys = correction_keys(board);
-            score += (table[0][keys[0]] as i32 + table[1][keys[1]] as i32 + table[2][keys[2]] as i32) / 192;
-        }
-        score.clamp(-EVAL_LIMIT, EVAL_LIMIT)
+        let table = &self.engine.memory.correction[board.side_to_move() as usize];
+        let keys = correction_keys(board);
+        let errors: i32 = (0..3).map(|i| table[i][keys[i]] as i32).sum();
+        (raw + errors / 192).clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
     fn learn_correction(&mut self, ply: usize, depth: i32, error: i32) {
@@ -534,15 +508,11 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let memory = &self.engine.memory;
         let mut score =
             memory.quiet[board.side_to_move() as usize][mv.from as usize][mv.to as usize] as i32;
-        if T_CONT {
-            let piece = board.piece_on(mv.from).unwrap();
-            for back in 0..2 {
-                if ply >= back {
-                    if let Some((p, to)) = self.line[ply - back].moved {
-                        score += memory.follow[back][p as usize][to as usize][piece as usize]
-                            [mv.to as usize] as i32;
-                    }
-                }
+        let piece = board.piece_on(mv.from).unwrap();
+        for back in 0..=ply.min(1) {
+            if let Some((p, to)) = self.line[ply - back].moved {
+                score += memory.follow[back][p as usize][to as usize][piece as usize]
+                    [mv.to as usize] as i32;
             }
         }
         score
@@ -560,7 +530,6 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let Step { board, first, noisy, quiet, losing, .. } = &mut self.line[ply];
         (noisy.len, quiet.len, losing.len) = (0, 0, 0);
         let enemy = board.colors(!board.side_to_move());
-        let capture = &self.engine.memory.capture;
         board.generate_moves(|mut set| {
             if noisy_only && set.piece != Piece::Pawn {
                 set.to &= enemy;
@@ -571,9 +540,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 if !is_quiet(board, mv) {
                     let gain = 32 * noisy_gain(board, mv) - piece_value(set.piece) / 8;
-                    let known = capture[set.piece as usize][mv.to as usize]
-                        [victim(board, mv) as usize] as i32;
-                    noisy.push(mv, NOISY + gain + if T_CAPH { known } else { 0 });
+                    noisy.push(mv, NOISY + gain);
                 } else if !noisy_only {
                     quiet.push(mv, 0);
                 }
@@ -621,7 +588,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 Stage::Noisy => match here.noisy.take_best() {
                     Some((mv, score)) => {
-                        if T_SEEORD && selective && !see_ge(&here.board, mv, 0) {
+                        if selective && !see_ge(&here.board, mv, 0) {
                             here.losing.push(mv, score - NOISY + LOSING);
                             continue;
                         }
@@ -662,7 +629,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
 
         let key = self.line[ply].board.hash();
-        let hit = if selective && T_QSTT { self.engine.table.get(key) } else { None };
+        let hit = if selective { self.engine.table.get(key) } else { None };
         if let (Some(e), true) = (hit, beta - alpha == 1) {
             let value = search_score(e.value as i32, ply);
             if e.bound.proves(value, alpha, beta) {
@@ -685,7 +652,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
             }
             if best >= beta {
-                if hit.is_none() && selective && T_QSTT {
+                if hit.is_none() && selective {
                     self.engine.table.store(key, 0, table_score(best, ply), raw, 0, Bound::Lower);
                 }
                 return best;
@@ -698,10 +665,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
         while let Some((mv, score)) = self.next_move(ply, !in_check, false) {
             if selective && !in_check {
                 let board = &self.line[ply].board;
-                if T_QSSEE && score < 0 {
+                if score < 0 {
                     break;              //only losing captures are left
                 }
-                if T_QSFUT && floor + noisy_gain(board, mv) + 200 <= alpha && score != FIRST {
+                if floor + noisy_gain(board, mv) + 200 <= alpha && score != FIRST {
                     best = best.max(floor + noisy_gain(board, mv) + 200);
                     continue;
                 }
@@ -722,7 +689,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
             }
         }
-        if selective && T_QSTT {
+        if selective {
             let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
             self.engine.table.store(key, 0, table_score(best, ply), raw, best_move, bound);
         }
@@ -730,7 +697,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
     }
 
     //`cut` marks a position where a cutoff is expected.
-    fn negamax(&mut self, ply: usize, mut depth: i32, mut alpha: i32, beta: i32, cut: bool) -> i32 {
+    fn negamax(&mut self, ply: usize, depth: i32, mut alpha: i32, beta: i32, cut: bool) -> i32 {
         let key = self.line[ply].board.hash();
         let excluded = self.line[ply].excluded;
         if ply > 0 && excluded == 0 && self.repeats(key) {
@@ -739,9 +706,6 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
         let selective = self.engine.selective;
         let in_check = !self.line[ply].board.checkers().is_empty();
-        if T_CHECKEXT && selective && in_check && depth <= 0 {
-            depth = 1;
-        }
         if depth <= 0 || ply >= MAX_PLY {
             return self.quiescence(ply, alpha, beta);
         }
@@ -789,13 +753,13 @@ impl<'a, E: Evaluator> Search<'a, E> {
             let estimate = if known { table_value } else { eval };
 
             //So far ahead that a few quiet moves won't change it.
-            if T_RFP && depth <= 8 && estimate < MATE_THRESHOLD
+            if depth <= 8 && estimate < MATE_THRESHOLD
                 && estimate - (60 + 70 * depth - 50 * improving as i32) >= beta
             {
                 return (estimate + beta) / 2;
             }
             //So far behind that only captures could help.
-            if T_RAZOR && depth <= 3 && estimate + 250 * depth <= alpha {
+            if depth <= 3 && estimate + 250 * depth <= alpha {
                 let score = self.quiescence(ply, alpha, beta);
                 if score <= alpha || self.stopped {
                     return score;
@@ -803,7 +767,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             }
             //Still ahead after passing. In pawn endings a pass can be better than any
             //move, so it proves nothing there.
-            if T_NULL && depth >= 3 && self.line[ply].mv.is_some() && estimate >= beta
+            if depth >= 3 && self.line[ply].mv.is_some() && estimate >= beta
                 && eval >= beta && has_pieces(&self.line[ply].board)
             {
                 let reduction = 3 + depth / 3 + ((estimate - beta) / 200).min(3);
@@ -824,14 +788,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
             }
         }
 
-        if T_IIR && selective && depth >= 4 && first == 0 && excluded == 0 && (pv || cut) {
-            depth -= 1;
-        }
-
         //Is the table's move the only good one? Then look at it more deeply.
         let mut extension = 0;
         if let Some(e) = hit {
-            if T_SINGULAR && selective && ply > 0 && depth >= 7 && e.mv != 0
+            if selective && ply > 0 && depth >= 7 && e.mv != 0
                 && e.depth as i32 >= depth - 3 && e.bound != Bound::Upper
                 && table_value.abs() < MATE_THRESHOLD
             {
@@ -872,7 +832,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             if prune && best > -MATE_THRESHOLD {
                 let reduced = (depth - reduction / 1024).max(0);
                 if quiet {
-                    if T_LMP && tried >= (6 + 2 * depth * depth) / (2 - improving as i32) {
+                    if tried >= (6 + 2 * depth * depth) / (2 - improving as i32) {
                         skip_quiets = true;
                         continue;
                     }
@@ -883,12 +843,12 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     if T_HISTPR && reduced <= 4 && history < -4000 * (reduced + 1) {
                         continue;
                     }
-                    if T_SEEPR && reduced <= 8
+                    if reduced <= 8
                         && !see_ge(&self.line[ply].board, mv, -25 * reduced * reduced)
                     {
                         continue;
                     }
-                } else if T_SEEPR && depth <= 8 && order < 0
+                } else if depth <= 8 && order < 0
                     && !see_ge(&self.line[ply].board, mv, -100 * depth)
                 {
                     continue;
@@ -902,7 +862,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             let mut score = -INF;
             if tried > 1 {
                 let mut shallow = deeper;
-                if T_LMR && selective && depth >= 3 && (quiet || order < 0) {
+                if selective && depth >= 3 && (quiet || order < 0) {
                     reduction += if pv { 0 } else { 1024 } + if cut { 1024 } else { 0 };
                     reduction += if improving { 0 } else { 512 };
                     reduction -= if order >= KILLER { 1024 } else { 0 };
@@ -959,7 +919,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 b if b > alpha_orig => Bound::Exact,
                 _ => Bound::Upper,
             };
-            if T_CORR && selective && !in_check
+            if selective && !in_check
                 && best_move.is_none_or(|mv| is_quiet(&self.line[ply].board, mv))
                 && bound.proves(best, eval, eval + 1) && best.abs() < MATE_THRESHOLD
             {
@@ -971,31 +931,28 @@ impl<'a, E: Evaluator> Search<'a, E> {
         best
     }
 
-    //The last move tried caused a cutoff: try it earlier next time, and the moves
-    //tried before it later.
+    //The last move tried caused a cutoff. If it is quiet, try it earlier next time,
+    //and the quiet moves tried before it later.
     fn remember(&mut self, ply: usize, depth: i32) {
         let bonus = (170 * depth - 100).clamp(0, 1700);
         let before = [self.line[ply].moved, if ply >= 1 { self.line[ply - 1].moved } else { None }];
         let Step { board, tried, killers, .. } = &mut self.line[ply];
         let memory = &mut self.engine.memory;
         let best = *tried.list().last().unwrap();
-        let best_quiet = is_quiet(board, best);
-        if best_quiet && killers[0] != pack(best) {
+        if !is_quiet(board, best) {
+            return;
+        }
+        if killers[0] != pack(best) {
             *killers = [pack(best), killers[0]];
         }
-        for &mv in tried.list() {
+        let side = board.side_to_move() as usize;
+        for &mv in tried.list().iter().filter(|&&mv| is_quiet(board, mv)) {
             let bonus = if mv == best { bonus } else { -bonus };
             let piece = board.piece_on(mv.from).unwrap() as usize;
-            if !is_quiet(board, mv) {
-                nudge(&mut memory.capture[piece][mv.to as usize][victim(board, mv) as usize], bonus);
-            } else if best_quiet {
-                let side = board.side_to_move() as usize;
-                nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
-                for (back, moved) in before.iter().enumerate() {
-                    if let Some((p, to)) = moved {
-                        let follow = &mut memory.follow[back][*p as usize][*to as usize];
-                        nudge(&mut follow[piece][mv.to as usize], bonus);
-                    }
+            nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
+            for (follow, moved) in memory.follow.iter_mut().zip(before) {
+                if let Some((p, to)) = moved {
+                    nudge(&mut follow[p as usize][to as usize][piece][mv.to as usize], bonus);
                 }
             }
         }
@@ -1029,7 +986,7 @@ impl<E: Evaluator> Search<'_, E> {
     fn search_root(&mut self, depth: i32, last: i32) {
         let mut width = 15;
         let (mut alpha, mut beta) = (-INF, INF);
-        if T_ASP && self.engine.selective && depth >= 4 && last.abs() < MATE_THRESHOLD {
+        if self.engine.selective && depth >= 4 && last.abs() < MATE_THRESHOLD {
             (alpha, beta) = (last - width, last + width);
         }
         self.fresh = false;

@@ -94,6 +94,15 @@ Add in this order, each with a match against the previous best: table kept betwe
 | Null move again, with the rules above | +8 | -11 to +27 | 1000 | 15 | yes |
 | Aspiration windows | +119 | +92 to +148 | 500 | 15 | yes |
 | Late move pruning, wider margins | +121 | +74 to +174 | 152 | 15 | yes |
+| Futility, wider margins | +2 | -19 to +23 | 800 | 15 | retest |
+| Skipping moves that lose material | +23 | +2 to +44 | 800 | 15 | yes |
+| Check extensions | -0 | -20 to +20 | 800 | 15 | no |
+| Internal iterative reduction | -22 | -46 to +2 | 556 | 15 | no |
+| Correction history | +76 | +40 to +114 | 250 | 15 | yes |
+| History pruning | +0 | -21 to +22 | 800 | 15 | retest |
+| Razoring | +15 | -8 to +38 | 600 | 15 | yes |
+| Evaluation fading towards the fifty-move limit | -58 | -97 to -22 | 234 | 15 | no |
+| Singular extensions | +30 | +5 to +55 | 600 | 40 | yes |
 
 A match that stops early overstates the gain: by simulation, a true +40 is
 reported as about +50 when accepted. Aspiration windows were checked further
