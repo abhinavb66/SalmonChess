@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-Guidance for working on SalmonChess, a chess project with four engines written
+Guidance for working on SalmonChess, a chess project with five engines written
 in Python and Rust.
 
 ## Overview
 
-SalmonChess ships four UCI engines over cozy-chess boards (`cozy-chess` is a
+SalmonChess ships five UCI engines over cozy-chess boards (`cozy-chess` is a
 fast native move generator; `python-chess` is kept for the tests as a
 correctness oracle, for the web UI, for Salmon's book and tablebases, and for
 the training pipeline):
@@ -20,8 +20,11 @@ the training pipeline):
 - **SalmonPolicy** (`SalmonPolicy.py`) — plays the policy head's favourite
   legal move with no search (always queening). Not covered by the CI gauntlet
   or bench.
+- **DeepSalmon** (`DeepSalmon.py`) — the strongest: a selective alpha-beta
+  search over the same net's value head, which gives unpromising moves less depth
+  and remembers what it learned from turn to turn.
 
-The first three search in Rust (`rust/`) when it is built, and in pure Python
+All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
 (Salmon), 25x (SalmonNNUEPure) and 100x (SalmonNNUE) more positions a second.
 
@@ -39,8 +42,8 @@ Stockfish 1800-2200 but ~2360 against 2300-2700. Only compare numbers measured
 against the same ones. A single CI run (120 games per version) can differ by
 100 Elo by chance, so measure a strength change with a longer match.
 
-All four speak UCI on stdin/stdout through the shared front end in `common.py`,
-and all four are playable in the local web UI.
+All five speak UCI on stdin/stdout through the shared front end in `common.py`,
+and all five are playable in the local web UI.
 
 ## Architecture
 
@@ -98,6 +101,13 @@ and all four are playable in the local web UI.
   `SALMON_NNUE_PURE_POLICY=1` (off by default, Python only) ranks quiet moves by
   the policy head: ~5-8% fewer nodes, no demonstrated strength gain (+33 Elo,
   95% CI -18 to +85, 96 games).
+- `DeepSalmon.py` / `nnue/deep.py` — thin entry point and Python search, with the
+  same net loading as SalmonNNUE. Unlike the other searches, an `Engine` object
+  keeps its table and move statistics between turns, so a fixed-depth result
+  depends on what was searched before: call `clear()` for a repeatable one.
+  Every pruning rule was kept because it won a match; the results are in
+  `docs/superpowers/plans/2026-12-30-deepsalmon.md`. `selective=False` turns
+  all of them off. `SALMON_DEEP_ENGINE=python` forces the Python search.
 - `nnue/training/gen_data.py` — parallel, resumable Stockfish labeling of
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
@@ -121,6 +131,11 @@ counts), so change both together.
 - `rust/src/ab.rs` — the alpha-beta shared by Salmon and SalmonNNUEPure, over an
   `Evaluator` trait. `rust/src/classic.rs` is Salmon's evaluation (`eval.py`).
   Adapters: `rust_minimax.py`, `nnue/rust_alphabeta.py`.
+- `rust/src/deep.rs` — DeepSalmon's search (`nnue/deep.py`), over the same
+  `Evaluator` trait. Adapter: `nnue/rust_deep.py`.
+- `rust/src/fastnet.rs` — the value head for DeepSalmon in integers throughout,
+  approximate like `net.rs`'s int8 path. A net built with `quant=False` uses the
+  exact `net.rs` inference instead (the parity tests).
 - `rust/src/mcts.rs` — the MCTS (`nnue/mcts.py`). It makes the same decisions
   but stores less: a node gets its children on its second visit and keeps its
   board/accumulator from its eighth, and a tree that reaches 20M nodes is pruned
@@ -175,6 +190,7 @@ python3 Salmon.py
 python3 SalmonNNUE.py
 python3 SalmonNNUEPure.py
 python3 SalmonPolicy.py
+python3 DeepSalmon.py
 ```
 
 Run the web UI (the Lobby picks your opponent and colour):
@@ -196,10 +212,12 @@ python3 test_policy.py          # SalmonPolicy: legal, highest-logit move
 python3 test_book.py            # Salmon's opening book
 python3 test_tablebase.py       # Salmon's Syzygy probing
 python3 test_info.py            # live search info lines; reporting never changes a search
-python3 test_uci.py             # UCI smoke test of all four entry points
+python3 test_uci.py             # UCI smoke test of all five entry points
 python3 test_rust_engine.py     # Rust<->Python parity: net + MCTS (skips if not built)
 python3 test_rust_alphabeta.py  # Rust<->Python parity: SalmonNNUEPure (skips if not built)
 python3 test_rust_minimax.py    # Rust<->Python parity: Salmon (skips if not built)
+python3 test_deep.py            # DeepSalmon: exact without pruning, mates, draws (skips if not built)
+python3 test_rust_deep.py       # Rust<->Python parity: DeepSalmon (skips if not built)
 python3 test_gauntlet.py        # gauntlet: rating, PGNs, openings, resume, workers
 python3 test_ci_matrix.py       # CI: changed paths -> engines + job matrix
 python3 test_ci_bench.py        # CI: benchmark positions + signature
@@ -220,13 +238,15 @@ Linux runners):
   installed (both imports are asserted, so the parity tests really run).
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
   `gauntlet.py`, `openings.txt`, `ci/**`, `requirements.txt`, `common.py`,
-  `rust/**` and the workflow touch all three; SalmonNNUEPure also reruns when
-  `minimax.py`, `eval.py`, `SalmonNNUE.py`, `nnue/network.py` or `nets/**`
-  change, since it borrows from them): a
+  `rust/**` and the workflow touch all four; SalmonNNUEPure and DeepSalmon also
+  rerun when `SalmonNNUE.py`, `nnue/network.py` or `nets/**` change, and
+  SalmonNNUEPure when `minimax.py` or `eval.py` does, since they borrow from
+  them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
   benchmark of both trees (`ci/bench.py`, six positions). The harness always
   comes from the PR; only the engine under test is checked out at the other ref.
-  A PR is compared with the `main` it is merged into.
+  A PR is compared with the `main` it is merged into; an engine the PR adds has no
+  `main` version, so only the PR's is played.
 - `report` — renders `ci/report.py` into one PR comment (edited in place on
   each push) and the run summary: Elo vs Stockfish for PR and `main`, speed,
   and whether the fixed-depth/fixed-sims search signature changed.
@@ -234,9 +254,9 @@ Linux runners):
 `tests` and `report` are required checks. `report` fails on crashes, missing
 games, missing bench data or failed jobs — never on a low rating; reading the
 numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
-bench and `report` passes quickly. A PR touching all three engines runs 18
-gauntlet jobs, which with `tests` and `bench` is exactly GitHub's limit of 20
-concurrent jobs, so a fourth engine would queue. Each job plays 40 games and
+bench and `report` passes quickly. A PR touching all four engines runs 24
+gauntlet jobs besides `tests` and `bench`. GitHub runs 20 at once, so the last six
+wait for a free runner. Each job plays 40 games and
 takes 20-30 minutes (up to ~50 on a slow runner). Every engine plays at
 1 s/move (Stockfish 0.3 s), one game per physical core, against the same three
 Stockfish levels (`ANCHORS` in `ci/matrix.py`), so the engines' ratings are

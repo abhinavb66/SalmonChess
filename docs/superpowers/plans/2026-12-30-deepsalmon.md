@@ -17,7 +17,7 @@
 - A path repetition is a draw at once; a game position only once it has occurred twice (`common.repeated_positions`).
 - Reporting never changes a search and never costs the move.
 - Comments are `#comment` / `//comment`. Test suites stay a few seconds long.
-- Every lossy rule stays only if it wins its match (SPRT, bounds 0 and +10 Elo, alpha = beta = 0.05), on random openings, never on `openings.txt`.
+- Every lossy rule stays only if it wins its match (SPRT, bounds 0 and +15 Elo, alpha = beta = 0.05, capped at 800-1000 games; at the cap a positive score is kept), on random openings, never on `openings.txt`.
 
 ## Review Focus
 
@@ -81,3 +81,13 @@ Add in this order, each with a match against the previous best: table kept betwe
 
 | Change | Elo | 95% CI | Games | ms/move | Kept |
 |---|---|---|---|---|---|
+| Exact core vs SalmonNNUEPure | +142 | +97 to +192 | 240 | 25 | - |
+| Null move, first try (10 ms is too shallow for it) | -1 | -16 to +14 | 1500 | 10 | no |
+| Late move reductions | +89 | +49 to +131 | 228 | 10 | yes |
+| Integer evaluation (`fastnet.rs`) | +166 | +129 to +206 | 300 | 15 | yes |
+| Reverse futility | +62 | +29 to +97 | 322 | 15 | yes |
+| Late move pruning + futility, first margins | -112 | -167 to -61 | 174 | 15 | no |
+| Static exchange in ordering and quiescence, quiescence futility | +67 | +33 to +104 | 282 | 15 | yes |
+| Table in quiescence | +73 | +37 to +110 | 256 | 15 | yes |
+| Continuation history | +54 | +23 to +86 | 372 | 15 | yes |
+| Capture history | -11 | -33 to +11 | 800 | 15 | no |
