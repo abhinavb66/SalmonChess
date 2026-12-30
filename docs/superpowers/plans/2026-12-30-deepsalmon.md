@@ -1,0 +1,83 @@
+# DeepSalmon Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add DeepSalmon, a selective alpha-beta engine that beats Salmon, SalmonNNUEPure and SalmonNNUE at 1 s/move.
+
+**Architecture:** A new Rust search (`rust/src/deep.rs`) over the existing `ab::Evaluator` trait, with a fixed-size table that survives between turns. `nnue/deep.py` is its Python mirror. `DeepSalmon.py` binds either to the shared UCI loop.
+
+**Tech Stack:** Rust, PyO3 0.26, cozy-chess 0.3.4, NumPy.
+
+**Spec:** `docs/superpowers/specs/2026-12-30-deepsalmon-design.md`
+
+## Global Constraints
+
+- Existing engines keep the same moves, scores and node counts.
+- Mate is `±(1_000_000 - ply)` at the Python boundary (`common.MATE`); castling is king-takes-rook inside, standard UCI outside.
+- A path repetition is a draw at once; a game position only once it has occurred twice (`common.repeated_positions`).
+- Reporting never changes a search and never costs the move.
+- Comments are `#comment` / `//comment`. Test suites stay a few seconds long.
+- Every lossy rule stays only if it wins its match (SPRT, bounds 0 and +10 Elo, alpha = beta = 0.05), on random openings, never on `openings.txt`.
+
+## Review Focus
+
+- A position already mated, stalemated or drawn by fifty moves at the root: a legal move if one exists, else `0000`, never a panic.
+- A movetime too short to finish depth 1 (0-5 ms): still a legal move, within about 20 ms.
+- Zugzwang endgames (king and pawns): null move must not turn a win or draw into a wrong score.
+- Hundreds of plies of history, or a new game in the same process: no stale repetition draws, no table overflow.
+- Very deep forced lines: the ply cap holds, with no out-of-bounds access.
+
+---
+
+### Task 1: Match runner (scratch only, not committed)
+
+A Rust binary that links two snapshots of `rust/src` as crates `old` and `new`, plays paired games on 4 threads from random balanced openings (8 random plies, |Salmon depth-6 score| <= 80), adjudicates by `common.py`'s rules, and stops by SPRT.
+
+- [ ] Snapshot script and runner build; `old` against an identical `new` scores within 95% of 50%.
+
+### Task 2: Exact core
+
+**Files:** Create `rust/src/deep.rs`, `test_deep.py`. Modify `rust/src/lib.rs`, `rust/src/ab.rs` (visibility only).
+
+**Produces:**
+- `deep::Engine::new(tt_mb: usize, selective: bool)`, `deep::Engine::best_move<E: Evaluator>(&mut self, eval: &E, board: &Board, game: &[u64], max_depth: u32, movetime_s: f64, report: Option<&mut dyn FnMut(ab::Iteration)>) -> ab::SearchResult`
+- Python class `salmon_nnue_rs.DeepEngine(net_engine, tt_mb, selective=True)` with `search(fen, history, max_depth, movetime_s, report=None) -> (uci, score, nodes, depth)` and `clear()`.
+
+- [ ] Test: with `selective=False`, the score at depths 1-4 equals `RustEngine.ab_value(fen, [], d, delta=False, use_tt=False)` on `test_rust_alphabeta.POSITIONS` and on random-game positions.
+- [ ] Tests: mate in one and ladder mate, `ONE_VISIT`/`TWO_VISITS` repetition rule, fifty-move boundary, no legal moves gives `0000`, each Review Focus line.
+- [ ] Implement, pass, commit.
+
+### Task 3: Selective rules
+
+Add in this order, each with a match against the previous best: table kept between turns and partial iterations used; null move; late-move reductions; reverse futility; late-move pruning and futility; static exchange pruning; aspiration windows; extensions; history refinements; evaluation corrections. Record every result, kept or not, in the table at the end of this file.
+
+- [ ] `see_ge(board: &Board, mv: Move, threshold: i32) -> bool` matches a brute-force exchange search on random positions before any rule uses it.
+- [ ] Rules added and measured. Commit after each kept group.
+
+### Task 4: Evaluation choice
+
+- [ ] Match the v3 net against `Classic` inside the finished search at 25 ms and 200 ms a move; keep the winner as default.
+
+### Task 5: Python mirror
+
+**Files:** Create `nnue/deep.py`, `nnue/rust_deep.py`, `test_rust_deep.py`.
+
+- [ ] Parity test: same move, score and node count as Rust with exact inference (`dyadic_net`, `quant=False`) at fixed depths.
+- [ ] Implement, pass, commit.
+
+### Task 6: Join the lineup
+
+**Files:** Create `DeepSalmon.py`. Modify `UI/engines.json`, `ci/matrix.py` (key `deep`), `ci/bench.py`, `ci/report.py`, `test_uci.py`, `test_info.py`, `test_ci_*.py`.
+
+- [ ] Tests list the engine first and fail; then implement; all suites pass.
+
+### Task 7: Prove it and document it
+
+- [ ] 1 s/move from `openings.txt`: 100 games each against Salmon, SalmonNNUEPure and SalmonNNUE; every 95% interval above zero.
+- [ ] Rate against Stockfish 2300, 2500 and 2700 as CI does.
+- [ ] Update `README.md`, `CLAUDE.md`; run every suite; push the branch.
+
+## Match results
+
+| Change | Elo | 95% CI | Games | ms/move | Kept |
+|---|---|---|---|---|---|
