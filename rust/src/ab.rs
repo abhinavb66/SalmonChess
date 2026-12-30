@@ -26,9 +26,15 @@ const EVAL_CLAMP: f64 = 10000.0;
 
 pub trait Evaluator {
     //Whatever is threaded down the tree to evaluate a position.
-    type State;
+    type State: Clone;
     fn root(&self, board: &Board) -> Self::State;
     fn child(&self, state: &Self::State, before: &Board, mv: Move, after: &Board) -> Self::State;
+    //`child`, written over an old state.
+    fn advance(
+        &self, state: &Self::State, before: &Board, mv: Move, after: &Board, next: &mut Self::State,
+    ) {
+        *next = self.child(state, before, mv, after);
+    }
     //Centipawns from the view of the side to move on `board`, whose state it is.
     fn eval(&self, state: &Self::State, board: &Board) -> i32;
     //The part of `eval` that costs nothing, usually within LAZY_MARGIN of it, if

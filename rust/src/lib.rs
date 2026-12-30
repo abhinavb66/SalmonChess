@@ -2,10 +2,13 @@
 //extension module: PUCT MCTS for SalmonNNUE (mirrors nnue/mcts.py), and one
 //alpha-beta for Salmon (mirrors minimax.py and eval.py) and SalmonNNUEPure
 //(mirrors nnue/alphabeta.py), over NNUE inference (nnue/network.py). Semantics
-//match exactly so the Python behavioral tests transfer.
+//match exactly so the Python behavioral tests transfer. DeepSalmon has a search of
+//its own (mirrors nnue/deep.py).
 
 mod ab;
 mod classic;
+mod deep;
+mod fastnet;
 mod mcts;
 mod net;
 mod uci;
@@ -18,6 +21,7 @@ use pyo3::prelude::*;
 
 use ab::Evaluator;
 use classic::Classic;
+use fastnet::FastNet;
 use mcts::TreeCache;
 use net::{Accumulator, Net};
 
@@ -111,6 +115,13 @@ fn classic_eval(fen: &str, moves: Vec<String>) -> PyResult<i32> {
         board = after;
     }
     Ok(Classic.white_score(&state, &board))
+}
+
+//Test hook: deep.rs's static exchange evaluation of a move.
+#[pyfunction]
+fn see_ge(fen: &str, uci_move: &str, threshold: i32) -> PyResult<bool> {
+    let board = parse_board(fen)?;
+    Ok(deep::see_ge(&board, find_move(&board, uci_move)?, threshold))
 }
 
 fn find_move(board: &Board, uci_str: &str) -> PyResult<cozy_chess::Move> {
@@ -286,6 +297,108 @@ impl RustEngine {
     }
 }
 
+//DeepSalmon's search (deep.rs) over a RustEngine's net, or Salmon's evaluation
+//without one. It keeps what it learned from one search to the next.
+#[pyclass(frozen)]
+struct DeepEngine {
+    net: Option<Py<RustEngine>>,
+    //The net in integers, unless exact inference was asked for.
+    fast: Option<FastNet>,
+    table_mb: usize,
+    selective: bool,
+    //Taken for the length of a search, so that a report may call back in.
+    engine: Mutex<Option<deep::Engine>>,
+}
+
+impl DeepEngine {
+    fn with<T>(&self, search: impl FnOnce(&mut deep::Engine) -> T) -> T {
+        let taken = self.engine.lock().unwrap().take();
+        let mut engine = taken.unwrap_or_else(|| deep::Engine::new(self.table_mb, self.selective));
+        let result = search(&mut engine);
+        *self.engine.lock().unwrap() = Some(engine);
+        result
+    }
+}
+
+#[pymethods]
+impl DeepEngine {
+    #[new]
+    #[pyo3(signature = (net, table_mb=64, selective=true))]
+    fn new(net: Option<Py<RustEngine>>, table_mb: usize, selective: bool) -> Self {
+        let fast = net.as_ref().map(|n| &n.get().net).filter(|n| n.is_quantized());
+        let fast = fast.and_then(FastNet::new);
+        DeepEngine { net, fast, table_mb, selective, engine: Mutex::new(None) }
+    }
+
+    //Forgets everything earlier searches learned.
+    fn clear(&self) {
+        *self.engine.lock().unwrap() = None;
+    }
+
+    //Returns (uci, score, nodes, depth) for the deepest completed iteration. GIL
+    //released for the whole search.
+    #[pyo3(signature = (fen, history, max_depth, movetime_s, report=None))]
+    fn search(
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, max_depth: u32, movetime_s: f64,
+        report: Option<Py<PyAny>>,
+    ) -> PyResult<(String, i32, u64, u32)> {
+        let board = parse_board(fen)?;
+        let r = py.detach(|| {
+            let listening = report.is_some();
+            let mut reports = Reports(report);
+            let mut each = |i| reports.depth(i);
+            let each: Option<&mut dyn FnMut(ab::Iteration)> =
+                if listening { Some(&mut each) } else { None };
+            self.with(|engine| match (&self.fast, &self.net) {
+                (Some(net), _) => {
+                    engine.best_move(net, &board, &history, max_depth, movetime_s, each)
+                }
+                (None, Some(net)) => {
+                    engine.best_move(&net.get().net, &board, &history, max_depth, movetime_s, each)
+                }
+                _ => engine.best_move(&Classic, &board, &history, max_depth, movetime_s, each),
+            })
+        });
+        Ok((r.best_uci, r.score, r.nodes, r.depth))
+    }
+
+    //Test hook: the evaluation in centipawns, for the side to move, after `moves`,
+    //carried along move by move.
+    fn eval_after(&self, fen: &str, moves: Vec<String>) -> PyResult<i32> {
+        fn walk<E: Evaluator>(eval: &E, mut board: Board, moves: &[String]) -> PyResult<i32> {
+            let mut state = eval.root(&board);
+            for name in moves {
+                let mv = find_move(&board, name)?;
+                let mut after = board.clone();
+                after.play_unchecked(mv);
+                state = eval.child(&state, &board, mv, &after);
+                board = after;
+            }
+            Ok(eval.eval(&state, &board))
+        }
+        let board = parse_board(fen)?;
+        match (&self.fast, &self.net) {
+            (Some(net), _) => walk(net, board, &moves),
+            (None, Some(net)) => walk(&net.get().net, board, &moves),
+            _ => walk(&Classic, board, &moves),
+        }
+    }
+
+    //Test hook: full-window value of the position at a fixed depth, as (score, nodes).
+    fn value(
+        &self, py: Python<'_>, fen: &str, history: Vec<u64>, depth: u32,
+    ) -> PyResult<(i32, u64)> {
+        let board = parse_board(fen)?;
+        Ok(py.detach(|| {
+            self.with(|engine| match (&self.fast, &self.net) {
+                (Some(net), _) => engine.value(net, &board, &history, depth),
+                (None, Some(net)) => engine.value(&net.get().net, &board, &history, depth),
+                _ => engine.value(&Classic, &board, &history, depth),
+            })
+        }))
+    }
+}
+
 #[pymodule]
 fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__doc__", "Rust searches and NNUE inference for the SalmonChess engines")?;
@@ -296,6 +409,8 @@ fn salmon_nnue_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search_classic, m)?)?;
     m.add_function(wrap_pyfunction!(classic_value, m)?)?;
     m.add_function(wrap_pyfunction!(classic_eval, m)?)?;
+    m.add_function(wrap_pyfunction!(see_ge, m)?)?;
     m.add_class::<RustEngine>()?;
+    m.add_class::<DeepEngine>()?;
     Ok(())
 }

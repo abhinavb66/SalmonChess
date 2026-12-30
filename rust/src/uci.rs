@@ -33,7 +33,7 @@ fn promo_char(piece: Piece) -> char {
 }
 
 //True when the move is castling in cozy's king-takes-own-rook encoding.
-fn is_castling(board: &Board, mv: Move) -> bool {
+pub fn is_castling(board: &Board, mv: Move) -> bool {
     board.piece_on(mv.from) == Some(Piece::King)
         && board.piece_on(mv.to) == Some(Piece::Rook)
         && board.color_on(mv.to) == board.color_on(mv.from)
@@ -89,7 +89,7 @@ pub enum Terminal {
 
 //common.insufficient_material: no pawns/rooks/queens, and either a lone knight
 //or only bishops standing on one square colour.
-fn insufficient_material(board: &Board) -> bool {
+pub fn insufficient_material(board: &Board) -> bool {
     if board.pieces(Piece::Pawn).len() != 0
         || board.pieces(Piece::Rook).len() != 0
         || board.pieces(Piece::Queen).len() != 0
