@@ -1,5 +1,6 @@
 """Which engines a diff touches, and the gauntlet job matrix (GITHUB_OUTPUT lines)."""
 import json
+import os
 import sys
 from fnmatch import fnmatch
 
@@ -11,6 +12,7 @@ ENGINES = {
     "salmon": {"script": "Salmon.py", "anchors": ANCHORS},
     "nnue": {"script": "SalmonNNUE.py", "anchors": ANCHORS},
     "pure": {"script": "SalmonNNUEPure.py", "anchors": ANCHORS},
+    "deep": {"script": "DeepSalmon.py", "anchors": ANCHORS},
 }
 #Games per (engine, ref, anchor) job. Measured on the first run (2026-12-20,
 #2 workers, 1 s/move): 60 games took 29-45 min on most runners but up to 71 min
@@ -26,8 +28,12 @@ _PATHS = {
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
              "nnue/alphabeta.py", "nnue/rust_alphabeta.py", "nnue/rust_engine.py",
              "nnue/network.py", "rust/*", "nets/*", "common.py"],
+    #plays SalmonNNUE's net
+    "deep": ["DeepSalmon.py", "SalmonNNUE.py", "nnue/deep.py", "nnue/rust_deep.py",
+             "nnue/rust_engine.py", "nnue/network.py", "rust/*", "nets/*", "common.py"],
 }
-_EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py", "nnue/rust_alphabeta.py"]}
+_EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py", "nnue/rust_alphabeta.py",
+                     "nnue/deep.py", "nnue/rust_deep.py"]}
 
 def engines_touched(paths):
     out = []
@@ -41,12 +47,19 @@ def engines_touched(paths):
                 break
     return out
 
-def gauntlet_matrix(engines):
+#Engines whose script the diff adds: main has nothing to play or compare with
+def new_engines(engines, added):
+    return [e for e in engines if ENGINES[e]["script"] in added]
+
+def gauntlet_matrix(engines, new=()):
     return [{"engine": e, "ref": ref, "anchor": a, "script": ENGINES[e]["script"]}
-            for e in engines for ref in ("pr", "base") for a in ENGINES[e]["anchors"]]
+            for e in engines for ref in ("pr", "base") for a in ENGINES[e]["anchors"]
+            if ref == "pr" or e not in new]
 
 if __name__ == "__main__":
     eng = engines_touched([l.strip() for l in sys.stdin if l.strip()])
     print("engines=" + json.dumps(eng, separators=(",", ":")))
-    print("matrix=" + json.dumps(gauntlet_matrix(eng), separators=(",", ":")))
+    new = new_engines(eng, os.environ.get("ADDED", "").splitlines())
+    print("new=" + json.dumps(new, separators=(",", ":")))
+    print("matrix=" + json.dumps(gauntlet_matrix(eng, new), separators=(",", ":")))
     print("games=%d" % GAMES_PER_JOB)

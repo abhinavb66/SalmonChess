@@ -103,6 +103,19 @@ def test_render_pure():
     assert "Speed (nps" in md and "+25%" in md and "50.0k" in md
     assert "Fixed-depth-5 node count: changed (main 9 → PR 7)" in md and "Games: 12/12" in md
 
+#An engine main doesn't have: its missing main numbers are no failure, but
+#missing PR games still are
+def test_render_new_engine():
+    anchors = matrix.ENGINES["deep"]["anchors"]
+    g = {("deep", "pr"): {a: _scores(2, 1) for a in anchors}}
+    bench = {"pr": [{"deep": {"nps": 50000.0, "nodes": 7}, "cpu": "X"}], "base": [{}]}
+    md, ok = report.render(["deep"], g, bench, 2, "abc1234", ["deep"])
+    assert ok and "### DeepSalmon (1 s/move)" in md and "Games: 6/6" in md, md
+    assert "n/a (new engine)" in md and "main per anchor" not in md
+    assert not report.render(["deep"], g, bench, 2, "abc1234")[1]
+    g[("deep", "pr")][anchors[0]] = [1.0]
+    assert not report.render(["deep"], g, bench, 2, "abc1234", ["deep"])[1]
+
 #Returns (exit code, comment markdown) of the command the workflow runs
 def _cli(d, engines):
     out = os.path.join(d, "report.md")

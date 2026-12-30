@@ -108,7 +108,7 @@ impl Table {
         let (i, age) = (self.bucket(key), self.age);
         let bucket = &mut self.buckets[i];
         let mut entry = Entry {
-            key, value: value as i16, eval: eval as i16, mv, depth: depth as u8, age, bound,
+            key, value: value as i16, eval: eval as i16, mv, depth: depth.min(255) as u8, age, bound,
         };
         if let Some(old) = bucket.iter_mut().find(|e| e.key == key) {
             if entry.mv == 0 {
@@ -1026,10 +1026,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
 
 impl<E: Evaluator> Search<'_, E> {
     //One depth, first with a narrow window around the last score.
-    fn search_root(&mut self, depth: i32, last: i32, again: bool) {
+    fn search_root(&mut self, depth: i32, last: i32) {
         let mut width = 15;
         let (mut alpha, mut beta) = (-INF, INF);
-        if T_ASP && self.engine.selective && again && depth >= 4 && last.abs() < MATE_THRESHOLD {
+        if T_ASP && self.engine.selective && depth >= 4 && last.abs() < MATE_THRESHOLD {
             (alpha, beta) = (last - width, last + width);
         }
         self.fresh = false;
@@ -1082,7 +1082,7 @@ impl Engine {
         let mut best = fallback;
 
         for depth in 1..=max_depth.min(MAX_PLY as u32 - 1) {
-            search.search_root(depth as i32, result.score, depth > 1);
+            search.search_root(depth as i32, result.score);
             //A depth cut short still counts if it has a move: the previous best is
             //searched first, so any other move beat it.
             let Some((mv, score)) = search.best.filter(|_| search.fresh) else { break };

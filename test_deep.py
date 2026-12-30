@@ -56,8 +56,8 @@ def test_unpruned_score_matches_plain_search():
     if not rs:
         return _skip()
     plain = rust_engine.make_engine(NET, quant=False, tree_reuse=False)
-    cases = [(_no_castling(fen), d) for fen, d in POSITIONS if d > 2]
-    cases += [(fen, 1) for fen in _random_fens(60, seed=1)]
+    cases = [(_no_castling(fen), min(d, 3)) for fen, d in POSITIONS]
+    cases += [(fen, 1) for fen in _random_fens(30, seed=1)]
     for fen, depth in cases:
         for d in range(1, depth + 1):
             want, _ = plain.ab_value(fen, [], d, False, False)

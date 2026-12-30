@@ -79,6 +79,27 @@ def test_pure_benchmarks_the_rust_search():
     finally:
         bench.REPS, bench.DEPTH, rust_alphabeta.AVAILABLE = old
 
+#So is DeepSalmon, from a fresh start on every position so that the node count
+#doesn't depend on what came before
+def test_deep_benchmarks_the_rust_search():
+    from nnue import rust_deep
+    old = bench.REPS, bench.DEEP_DEPTH, rust_deep.AVAILABLE
+    bench.DEEP_DEPTH = 5
+    try:
+        if old[2]:
+            bench.REPS = 1
+            once = bench.bench_deep()["nodes"]
+            bench.REPS = 2
+            assert bench.bench_deep()["nodes"] == once > 0
+        rust_deep.AVAILABLE = False
+        try:
+            bench.bench_deep()
+        except SystemExit:
+            return
+        raise AssertionError("benchmarked without the Rust search")
+    finally:
+        bench.REPS, bench.DEEP_DEPTH, rust_deep.AVAILABLE = old
+
 #So is Salmon
 def test_salmon_benchmarks_the_rust_search():
     import rust_minimax

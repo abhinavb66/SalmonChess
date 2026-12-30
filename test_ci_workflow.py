@@ -205,7 +205,7 @@ def test_rust_is_built_for_every_engine():
 def test_bench_builds_rust_for_any_engine_alone():
     if SKIP:
         return
-    for engine in ("salmon", "nnue", "pure"):
+    for engine in ("salmon", "nnue", "pure", "deep"):
         with tempfile.TemporaryDirectory() as d:
             for sub in ("bin", "rust", "base/rust"):
                 os.makedirs(os.path.join(d, sub))
@@ -224,7 +224,11 @@ def test_pr_is_compared_with_the_main_it_is_merged_into():
     with tempfile.TemporaryDirectory() as d:
         for sub in ("bin", "repo"):
             os.makedirs(os.path.join(d, sub))
-        _stub(os.path.join(d, "bin", "python"), "import sys; print('files=' + sys.stdin.read().replace('\\n', ' '))")
+        _stub(os.path.join(d, "bin", "python"), """
+            import os, sys
+            print('files=' + sys.stdin.read().replace('\\n', ' '))
+            print('added=' + os.environ['ADDED'].replace('\\n', ' '))
+        """)
         repo = os.path.join(d, "repo")
         def git(*a):
             return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
@@ -253,7 +257,7 @@ def test_pr_is_compared_with_the_main_it_is_merged_into():
                                cwd=repo, env=env, capture_output=True, text=True, timeout=60)
             assert r.returncode == 0, r.stderr
             with open(out) as f:
-                assert f.read().split() == ["base=" + new, "files=pr.py"], (event, r.stdout)
+                assert f.read().split() == ["base=" + new, "files=pr.py", "added=pr.py"], (event, r.stdout)
 
 if __name__ == "__main__":
     if SKIP:

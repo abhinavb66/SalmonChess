@@ -54,5 +54,19 @@
       "NNUE"
     ],
     "icon": "bolt"
+  },
+  {
+    "id": "deep_salmon",
+    "label": "DeepSalmon",
+    "type": "builtin",
+    "script": "DeepSalmon.py",
+    "elo": 0,
+    "blurb": "Scores positions with SalmonNNUE's network, but looks much further ahead by spending little time on unpromising moves.",
+    "tags": [
+      "selective search",
+      "NNUE eval",
+      "remembers between turns"
+    ],
+    "icon": "anchor"
   }
 ]
