@@ -39,12 +39,18 @@ changes to `rust/`.
 
 | Engine | How it picks a move | Rating with Rust |
 |---|---|---|
+| [`DeepSalmon.py`](DeepSalmon.py) | Alpha-beta search that looks deeper by spending little time on unpromising moves, scoring positions with both the network and the hand-written evaluation | about 2900 |
 | [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2590 |
 | [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2580 |
 | [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2530 |
 | [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | about 880 (rough) |
 
-The top three ratings are each roughly ±30, so **Salmon and SalmonNNUEPure are
+**DeepSalmon is clearly the strongest.** At 1 second a move it won 113 and drew 7 of
+120 games against Salmon, SalmonNNUEPure and SalmonNNUE, 40 against each. Its
+rating is less exact, roughly ±105, from 160 games on one computer against
+Stockfish limited to UCI_Elo 2300, 2500, 2700 and 3100.
+
+The next three ratings are each roughly ±30, so **Salmon and SalmonNNUEPure are
 too close to rank**, and SalmonNNUE is probably slightly weaker. They come from
 720 to 960 games each, played in CI at 1 second a move against Stockfish limited
 to UCI_Elo 2300, 2500 and 2700 (Stockfish had 0.3 seconds a move). They are not
@@ -84,7 +90,7 @@ PyTorch.
 
 - [`minimax.py`](minimax.py) and [`eval.py`](eval.py): the classical search and
   evaluation
-- [`nnue/`](nnue): the network, both network-based searches, and training
+- [`nnue/`](nnue): the network, the three searches that use it, and training
 - [`rust/`](rust): the Rust versions of the searches
 - [`nets/README.md`](nets/README.md): the trained networks and their history
 - [`ci/`](ci): how pull requests are checked for strength and speed

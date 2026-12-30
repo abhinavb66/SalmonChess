@@ -127,3 +127,14 @@ core. No game was adjudicated.
 | Salmon | 35 | 5 | 0 | +470 | +363 to +726 |
 | SalmonNNUEPure | 39 | 1 | 0 | +759 | at least +569 |
 | SalmonNNUE | 39 | 1 | 0 | +759 | at least +569 |
+
+Against Stockfish (0.3 s a move, 40 games per level):
+
+| UCI_Elo | Wins | Draws | Losses |
+|---|---|---|---|
+| 2300 | 38 | 2 | 0 |
+| 2500 | 30 | 8 | 2 |
+| 2700 | 27 | 11 | 2 |
+| 3100 | 5 | 10 | 25 |
+
+Rating: 2900 (95% CI +-105), or 2897 on the three levels CI uses.

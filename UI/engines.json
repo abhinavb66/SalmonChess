@@ -60,7 +60,7 @@
     "label": "DeepSalmon",
     "type": "builtin",
     "script": "DeepSalmon.py",
-    "elo": 0,
+    "elo": 2900,
     "blurb": "Averages SalmonNNUE's network and Salmon's evaluation, and looks much further ahead by spending little time on unpromising moves.",
     "tags": [
       "selective search",
