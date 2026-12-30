@@ -1,5 +1,5 @@
-#DeepSalmon search tests. With its pruning off, the search must score positions
-#exactly as SalmonNNUEPure's un-pruned search does; with it on, it must still
+#DeepSalmon search tests. With its pruning off and Salmon's evaluation alone, the
+#search must score positions exactly as Salmon's un-pruned search does; with it on, it must still
 #find mates, respect the draw rules and always return a legal move.
 #Skips cleanly when the extension is not built. Runnable with pytest, or
 #directly: `python test_deep.py`
@@ -55,13 +55,12 @@ def _random_fens(n, seed):
 def test_unpruned_score_matches_plain_search():
     if not rs:
         return _skip()
-    plain = rust_engine.make_engine(NET, quant=False, tree_reuse=False)
     cases = [(_no_castling(fen), min(d, 3)) for fen, d in POSITIONS]
     cases += [(fen, 1) for fen in _random_fens(30, seed=1)]
     for fen, depth in cases:
         for d in range(1, depth + 1):
-            want, _ = plain.ab_value(fen, [], d, False, False)
-            got, _ = _engine(selective=False).value(fen, [], d)
+            want, _ = rs.classic_value(fen, [], d, False, False)
+            got, _ = _engine(selective=False, net=None).value(fen, [], d)
             assert got == want, f"depth {d} {fen}: {got} != {want}"
 
 
@@ -104,7 +103,8 @@ def _see(board, move):
 
 
 #The integer network: carried along move by move it must equal a fresh start
-#exactly, and it may differ from the exact network only by rounding.
+#exactly, and it may differ from the exact network only by rounding, of which the
+#mix with Salmon's evaluation halves the effect.
 def test_integer_evaluation():
     if not rs:
         return _skip()
@@ -126,7 +126,7 @@ def test_integer_evaluation():
             carried = fast.eval_after(fen, moves)
             assert carried == fast.eval_after(board.fen(), []), f"{fen} {moves}"
             worst = max(worst, abs(carried - exact.eval_after(board.fen(), [])))
-    assert worst <= 4, f"{worst} centipawns off"
+    assert worst <= 2, f"{worst} centipawns off"
 
 
 def test_static_exchange():

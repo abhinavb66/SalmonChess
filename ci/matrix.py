@@ -28,8 +28,8 @@ _PATHS = {
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
              "nnue/alphabeta.py", "nnue/rust_alphabeta.py", "nnue/rust_engine.py",
              "nnue/network.py", "rust/*", "nets/*", "common.py"],
-    #plays SalmonNNUE's net
-    "deep": ["DeepSalmon.py", "SalmonNNUE.py", "nnue/deep.py", "nnue/rust_deep.py",
+    #plays SalmonNNUE's net and Salmon's evaluation
+    "deep": ["DeepSalmon.py", "SalmonNNUE.py", "eval.py", "nnue/deep.py", "nnue/rust_deep.py",
              "nnue/rust_engine.py", "nnue/network.py", "rust/*", "nets/*", "common.py"],
 }
 _EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py", "nnue/rust_alphabeta.py",

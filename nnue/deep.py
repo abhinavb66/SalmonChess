@@ -15,7 +15,7 @@ import cozy_chess as cc
 
 import common
 from common import MATE as OUTER_MATE, insufficient_material, repeated_positions, to_uci
-from eval import pieceVals
+import eval as classic
 from nnue.network import Accumulator
 
 MATE = 32_000                   #inside the search; table scores are 16-bit in Rust
@@ -34,7 +34,7 @@ nodes = 0                       #positions visited by the last search (bench par
 _M64 = (1 << 64) - 1
 _PIECES = (cc.Piece.Pawn, cc.Piece.Knight, cc.Piece.Bishop, cc.Piece.Rook,
            cc.Piece.Queen, cc.Piece.King)
-_VALUE = [pieceVals[p] for p in _PIECES]
+_VALUE = [classic.pieceVals[p] for p in _PIECES]
 
 
 #0 for White to move, 1 for Black
@@ -160,20 +160,23 @@ def _correction_keys(board):
     return key(pawns & white, pawns & black), key(men(white), 1), key(men(black), 2)
 
 
-#The network's value head as the search uses it; any class with these three will do
-class NetEval:
+#The average of the network's evaluation and Salmon's hand-written one. They err in
+#different ways, and together they beat either alone.
+class MixedEval:
     def __init__(self, net):
         self.net = net
 
     def root(self, board):
-        return Accumulator.from_board(self.net, board)
+        return Accumulator.from_board(self.net, board), classic.state(board)
 
     def child(self, state, board, move, after):
-        return state.play(self.net, board, move, after)
+        return state[0].play(self.net, board, move, after), classic.update(state[1], board, move)
 
     #Centipawns from the side to move's view
     def eval(self, state, board):
-        return self.net.eval_cp(state, board.side_to_move())
+        white = classic.evaluate(state[1], board)
+        net = self.net.eval_cp(state[0], board.side_to_move())
+        return _div(net + (-white if _side(board) else white), 2)
 
 
 def _is_castling(board, move):
@@ -692,5 +695,5 @@ def search(board, depth, time, evaluator, engine, history=None, info=None):
 
 def bestMove(board, depth=64, time=common.default_movetime, history=None, net=None, engine=None,
              info=None):
-    move, _, _ = search(board, depth, time, NetEval(net), engine or Engine(), history, info)
+    move, _, _ = search(board, depth, time, MixedEval(net), engine or Engine(), history, info)
     return "0000" if move is None else to_uci(board, move)

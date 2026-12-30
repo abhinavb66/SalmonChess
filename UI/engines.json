@@ -61,10 +61,10 @@
     "type": "builtin",
     "script": "DeepSalmon.py",
     "elo": 0,
-    "blurb": "Scores positions with SalmonNNUE's network, but looks much further ahead by spending little time on unpromising moves.",
+    "blurb": "Averages SalmonNNUE's network and Salmon's evaluation, and looks much further ahead by spending little time on unpromising moves.",
     "tags": [
       "selective search",
-      "NNUE eval",
+      "NNUE + classical eval",
       "remembers between turns"
     ],
     "icon": "anchor"

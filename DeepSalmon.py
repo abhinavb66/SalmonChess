@@ -1,6 +1,7 @@
-#UCI entry point for DeepSalmon: a selective alpha-beta search over the NNUE value
-#head (see nnue/deep.py, and rust/src/deep.rs for the port preferred when built).
-#Loads the same net as SalmonNNUE, so what sets it apart is the search.
+#UCI entry point for DeepSalmon: a selective alpha-beta search over the average of
+#the NNUE value head and Salmon's evaluation (see nnue/deep.py, and
+#rust/src/deep.rs for the port preferred when built). Loads the same net as
+#SalmonNNUE.
 
 import functools
 import os

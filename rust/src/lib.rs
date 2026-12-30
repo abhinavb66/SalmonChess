@@ -10,6 +10,7 @@ mod classic;
 mod deep;
 mod fastnet;
 mod mcts;
+mod mixed;
 mod net;
 mod uci;
 
@@ -23,6 +24,7 @@ use ab::Evaluator;
 use classic::Classic;
 use fastnet::FastNet;
 use mcts::TreeCache;
+use mixed::Mixed;
 use net::{Accumulator, Net};
 
 fn parse_board(fen: &str) -> PyResult<Board> {
@@ -297,8 +299,8 @@ impl RustEngine {
     }
 }
 
-//DeepSalmon's search (deep.rs) over a RustEngine's net, or Salmon's evaluation
-//without one. It keeps what it learned from one search to the next.
+//DeepSalmon's search (deep.rs) over a RustEngine's net mixed with Salmon's
+//evaluation, or the latter alone without a net. It keeps what it learned from one search to the next.
 #[pyclass(frozen)]
 struct DeepEngine {
     net: Option<Py<RustEngine>>,
@@ -351,10 +353,11 @@ impl DeepEngine {
                 if listening { Some(&mut each) } else { None };
             self.with(|engine| match (&self.fast, &self.net) {
                 (Some(net), _) => {
-                    engine.best_move(net, &board, &history, max_depth, movetime_s, each)
+                    engine.best_move(&Mixed(net), &board, &history, max_depth, movetime_s, each)
                 }
                 (None, Some(net)) => {
-                    engine.best_move(&net.get().net, &board, &history, max_depth, movetime_s, each)
+                    let net = Mixed(&net.get().net);
+                    engine.best_move(&net, &board, &history, max_depth, movetime_s, each)
                 }
                 _ => engine.best_move(&Classic, &board, &history, max_depth, movetime_s, each),
             })
@@ -378,8 +381,8 @@ impl DeepEngine {
         }
         let board = parse_board(fen)?;
         match (&self.fast, &self.net) {
-            (Some(net), _) => walk(net, board, &moves),
-            (None, Some(net)) => walk(&net.get().net, board, &moves),
+            (Some(net), _) => walk(&Mixed(net), board, &moves),
+            (None, Some(net)) => walk(&Mixed(&net.get().net), board, &moves),
             _ => walk(&Classic, board, &moves),
         }
     }
@@ -391,8 +394,8 @@ impl DeepEngine {
         let board = parse_board(fen)?;
         Ok(py.detach(|| {
             self.with(|engine| match (&self.fast, &self.net) {
-                (Some(net), _) => engine.value(net, &board, &history, depth),
-                (None, Some(net)) => engine.value(&net.get().net, &board, &history, depth),
+                (Some(net), _) => engine.value(&Mixed(net), &board, &history, depth),
+                (None, Some(net)) => engine.value(&Mixed(&net.get().net), &board, &history, depth),
                 _ => engine.value(&Classic, &board, &history, depth),
             })
         }))

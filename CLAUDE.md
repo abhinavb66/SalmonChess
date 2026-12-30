@@ -21,8 +21,9 @@ the training pipeline):
   legal move with no search (always queening). Not covered by the CI gauntlet
   or bench.
 - **DeepSalmon** (`DeepSalmon.py`) — the strongest: a selective alpha-beta
-  search over the same net's value head, which gives unpromising moves less depth
-  and remembers what it learned from turn to turn.
+  search that gives unpromising moves less depth and remembers what it learned
+  from turn to turn. It scores positions with the average of the net's value head
+  and Salmon's evaluation.
 
 All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
@@ -133,6 +134,8 @@ counts), so change both together.
   Adapters: `rust_minimax.py`, `nnue/rust_alphabeta.py`.
 - `rust/src/deep.rs` — DeepSalmon's search (`nnue/deep.py`), over the same
   `Evaluator` trait. Adapter: `nnue/rust_deep.py`.
+- `rust/src/mixed.rs` — DeepSalmon's evaluation: the average of the net's and
+  `classic.rs`'s, which beat either alone.
 - `rust/src/fastnet.rs` — the value head for DeepSalmon in integers throughout,
   approximate like `net.rs`'s int8 path. A net built with `quant=False` uses the
   exact `net.rs` inference instead (the parity tests).
@@ -239,9 +242,8 @@ Linux runners):
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
   `gauntlet.py`, `openings.txt`, `ci/**`, `requirements.txt`, `common.py`,
   `rust/**` and the workflow touch all four; SalmonNNUEPure and DeepSalmon also
-  rerun when `SalmonNNUE.py`, `nnue/network.py` or `nets/**` change, and
-  SalmonNNUEPure when `minimax.py` or `eval.py` does, since they borrow from
-  them): a
+  rerun when `SalmonNNUE.py`, `eval.py`, `nnue/network.py` or `nets/**` change,
+  and SalmonNNUEPure when `minimax.py` does, since they borrow from them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
   benchmark of both trees (`ci/bench.py`, six positions). The harness always
   comes from the PR; only the engine under test is checked out at the other ref.

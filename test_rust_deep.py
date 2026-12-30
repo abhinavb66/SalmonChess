@@ -23,7 +23,7 @@ def _skip():
 #Both searches, each with its own memory, called with (fen, depth, history) and
 #returning (move, score, nodes, depth reached)
 def _pair(selective=True):
-    evaluator, ours = deep.NetEval(NET), deep.Engine(TABLE_MB, selective)
+    evaluator, ours = deep.MixedEval(NET), deep.Engine(TABLE_MB, selective)
     base = rust_engine.make_engine(NET, quant=False, tree_reuse=False)
     theirs = rust_deep.salmon_nnue_rs.DeepEngine(base, TABLE_MB, selective)
 

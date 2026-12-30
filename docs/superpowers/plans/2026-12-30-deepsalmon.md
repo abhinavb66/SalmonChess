@@ -105,9 +105,11 @@ Add in this order, each with a match against the previous best: table kept betwe
 | Singular extensions | +30 | +5 to +55 | 600 | 40 | yes |
 | Futility and history pruning again, together | -6 | -30 to +17 | 600 | 60 | no |
 | Salmon's hand-written evaluation instead of the network | +2 | -31 to +35 | 400 | 40 | - |
+| Average of the network and the hand-written evaluation | +67 | +33 to +101 | 312 | 40 | yes |
 
-Overall, on the same runner at 100 ms a move, 100 games each: 97 wins, 3 draws and
-no losses against Salmon, and 100 wins against SalmonNNUEPure.
+Overall, on the same runner at 100 ms a move, before the last three rows were
+decided: 97 wins, 3 draws and no losses in 100 games against Salmon, and 100 wins
+in 100 against SalmonNNUEPure.
 
 A match that stops early overstates the gain: by simulation, a true +40 is
 reported as about +50 when accepted. Aspiration windows were checked further
