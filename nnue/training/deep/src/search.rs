@@ -13,7 +13,7 @@ use cozy_chess::{Board, Move};
 
 use crate::ab::Evaluator;
 use crate::data::{find_move, Position, Rng, Writer, UNKNOWN};
-use crate::deep::Engine;
+use crate::deep::{see_ge, Engine};
 use crate::uci;
 use crate::valuenet::ValueNet;
 use crate::weights;
@@ -46,6 +46,15 @@ impl Evaluator for Sampler<'_> {
         }
         self.net.eval(state, board)
     }
+}
+
+//Would a capture or promotion win something? The search looks at those before it trusts
+//an evaluation, so label/ would leave most of these positions out. This is cheaper.
+fn wins_something(board: &Board) -> bool {
+    uci::legal_moves(board).into_iter().any(|mv| {
+        let capture = uci::is_capture(board, mv) && !uci::is_castling(board, mv);
+        (capture || mv.promotion.is_some()) && see_ge(board, mv, 1)
+    })
 }
 
 //Plays one game against itself from a random opening.
@@ -93,7 +102,9 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
                     let mut new = 0;
                     for board in boards {
                         //Checks are searched on, not evaluated.
-                        if board.checkers().is_empty() && done.insert(board.hash()) {
+                        if board.checkers().is_empty() && !wins_something(&board)
+                            && done.insert(board.hash())
+                        {
                             pen.write(Position::from_board(&board, 0, UNKNOWN));
                             new += 1;
                         }
