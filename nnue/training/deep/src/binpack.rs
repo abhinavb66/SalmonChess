@@ -43,25 +43,30 @@ fn convert(e: &TrainingDataEntry) -> Position {
     Position::new(sets, white, e.score, e.result as i8)
 }
 
-//The next block's contents. Skips to the start of one first, so that a stream may
-//begin anywhere in a file, and ends quietly in the middle of one.
+//The next block's contents. A stream may be made of pieces cut from files anywhere: this
+//skips to the start of a block first, leaves out a block that was cut short (the start of
+//another turns up inside it), and ends quietly in the middle of one.
 fn next_block(input: &mut impl BufRead) -> Option<Vec<u8>> {
-    let mut last = [0u8; 4];
-    while last != MAGIC {
-        let mut byte = [0];
-        input.read_exact(&mut byte).ok()?;
-        last.rotate_left(1);
-        last[3] = byte[0];
+    loop {
+        let mut last = [0u8; 4];
+        while last != MAGIC {
+            let mut byte = [0];
+            input.read_exact(&mut byte).ok()?;
+            last.rotate_left(1);
+            last[3] = byte[0];
+        }
+        let mut size = [0; 4];
+        input.read_exact(&mut size).ok()?;
+        let size = u32::from_le_bytes(size) as usize;
+        if size > 100 << 20 {
+            continue;                   //the four letters occurred by chance
+        }
+        let mut block = vec![0; size];
+        input.read_exact(&mut block).ok()?;
+        if !block.windows(4).any(|w| w == MAGIC) {
+            return Some(block);
+        }
     }
-    let mut size = [0; 4];
-    input.read_exact(&mut size).ok()?;
-    let size = u32::from_le_bytes(size) as usize;
-    if size > 100 << 20 {
-        return next_block(input);       //the four letters occurred by chance
-    }
-    let mut block = vec![0; size];
-    input.read_exact(&mut block).ok()?;
-    Some(block)
 }
 
 //Keeps one suitable position in `one_in`, up to `millions` of them.
@@ -126,6 +131,19 @@ mod tests {
             (e.score, e.result) = (-1234, 1);
             assert_eq!(convert(&e), Position::from_board(&fen.parse().unwrap(), -1234, 1));
         }
+    }
+
+    //Downloads cut short and joined: the block that was cut must not come back filled up
+    //with the next file.
+    #[test]
+    fn leaves_out_a_block_cut_short() {
+        let block = |byte: u8| [MAGIC, &1000u32.to_le_bytes(), &[byte; 1000]].concat();
+        let cut = block(2)[..600].to_vec();
+        let stream = [block(1), cut, block(3), block(4), block(5)].concat();
+        let mut input = &stream[..];
+        let blocks: Vec<_> = std::iter::from_fn(|| next_block(&mut input)).collect();
+        assert!(blocks.iter().all(|b| b.iter().all(|x| *x == b[0])));
+        assert_eq!((blocks[0][0], blocks.last().unwrap()[0]), (1, 5));
     }
 
     fn parse_nothing() -> TrainingDataEntry {
