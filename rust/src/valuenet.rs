@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use cozy_chess::{BitBoard, Board, Color, Move, Piece, Square};
 
 use crate::ab::Evaluator;
+use crate::deep::Large;
 use crate::uci;
 
 pub const ZONES: usize = 8;
@@ -82,7 +83,7 @@ struct Layers {
 }
 
 pub struct ValueNet {
-    inputs: Vec<Row>,
+    inputs: Large<Row>,
     bias: Row,
     layers: Vec<Layers>,
     level: Level,
@@ -534,7 +535,9 @@ impl ValueNet {
             return Err(format!("{} bytes of weights instead of {SIZE}", bytes.len()));
         }
         let mut r = Reader(bytes);
-        let inputs: Vec<Row> = (0..INPUTS).map(|_| r.row()).collect();
+        //Safety: there are some, and a Row of zeros is valid.
+        let mut inputs = unsafe { Large::zeros(INPUTS) };
+        inputs.fill_with(|| r.row());
         let bias = r.row();
         let first: Vec<Vec<i8>> = (0..OUTPUTS)
             .map(|_| (0..FIRST * SUMS).map(|_| r.take(1) as i8).collect())
