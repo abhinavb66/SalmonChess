@@ -1,7 +1,7 @@
 # Parity tests can pass with the port broken
 
-The Rust searches must match the Python in move, score and node count. Mistakes
-planted on purpose that the parity tests missed at first:
+The Rust searches must match the Python in move, score and node count. What the
+parity tests missed at first, mostly mistakes planted on purpose:
 
 - **A wrong endgame weight.** Random games rarely trade down far enough: none of
   2000 compared positions was an endgame. Each position is now also compared with
@@ -11,6 +11,9 @@ planted on purpose that the parity tests missed at first:
   (#64).
 - **Mate distances left unadjusted in the Rust transposition table.** No position
   tested read a mate back from the table (#58).
+- **Rules that never ran.** DeepSalmon's tests use a random network, whose scores had
+  nothing to do with material, so some rules that need a large margin weren't reached.
+  `make_random_net` in `nnue/valuenet.py` now knows what pieces are worth (#67).
 - **Any mistake in castling, en passant or promotion**, in the Python search's own
   check against an unpruned reference. The position had all three, but its best move was
   a quiet one, so the value never changed: 0 of 10 mistakes were caught. A move is only

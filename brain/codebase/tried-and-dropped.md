@@ -1,6 +1,8 @@
 # Tried and dropped
 
-Ideas that were measured and left out. `CLAUDE.md` lists more under Roadmap.
+Ideas that were measured and left out. `CLAUDE.md` lists more under Roadmap, and
+`docs/superpowers/plans/2026-12-30-deepsalmon.md` has every rule and network tried for
+DeepSalmon.
 
 | Idea | Result | Conditions |
 |---|---|---|
@@ -9,6 +11,10 @@ Ideas that were measured and left out. `CLAUDE.md` lists more under Roadmap.
 | Sharing one int8 input conversion between the value and policy heads | 0-2% more sims/s, mostly noise | SalmonNNUE (#53) |
 | Knight mobility | Weight within noise once piece values were fitted with it | [[codebase/fitting-evaluation-weights]] (#64) |
 
-**A result holds only for its conditions.** Mobility lost 128 Elo in the Python search
-(#57), then won its match in Rust with fitted weights (#64). Before retrying an idea,
-say what is different this time.
+**A result holds only for its conditions.** Before retrying an idea, say what is
+different this time. Two that came back:
+
+- Mobility lost 128 Elo in the Python search (#57), then won its match in Rust with
+  fitted weights (#64).
+- Aspiration windows saved Salmon almost nothing, but gained DeepSalmon 119 Elo in games
+  on the clock (#67). They were never matched in Salmon that way.
