@@ -27,7 +27,9 @@ side old "$1"
 side new "$3"
 cp "$here/Cargo.toml" "$dir/"
 cp "$here/src/main.rs" "$dir/src/"
-(cd "$dir" && cargo build --release --quiet)
+#as the engine is built
+config=$here/../../rust/.cargo/config.toml
+(cd "$dir" && cargo build --release --quiet --config "$config")
 #A copy, so that the next build can't disturb a match that is still running.
 bin=$(mktemp "$dir/match-XXXXXX")
 trap 'rm -f "$bin"' EXIT
