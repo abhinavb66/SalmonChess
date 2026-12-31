@@ -86,7 +86,6 @@ impl Entry {
     }
 }
 
-const EMPTY: Entry = Entry { key: 0, value: 0, eval: 0, mv: 0, depth: 0, age: 0 };
 const WAYS: usize = 5;
 
 //As large as a cache line, so that looking a position up waits for memory once.
@@ -94,17 +93,75 @@ const WAYS: usize = 5;
 #[repr(C, align(64))]
 struct Bucket([Entry; WAYS]);
 
+//The table's memory, all zeros (empty entries) at first. On Linux it asks for large
+//pages: looking up where a small one is takes about as long as reading it.
+struct Buckets {
+    start: std::ptr::NonNull<Bucket>,
+    layout: std::alloc::Layout,
+}
+
+//Safety: it owns its memory, like a Box.
+unsafe impl Send for Buckets {}
+unsafe impl Sync for Buckets {}
+
+impl Buckets {
+    fn new(count: usize) -> Self {
+        const LARGE_PAGE: usize = 2 << 20;
+        let size = count * std::mem::size_of::<Bucket>();
+        let layout = std::alloc::Layout::from_size_align(size, LARGE_PAGE).unwrap();
+        //Safety: the size isn't 0, and an Entry of zeros is valid. The advice changes no
+        //contents, and it doesn't matter if it isn't taken.
+        unsafe {
+            let memory = std::alloc::alloc_zeroed(layout);
+            let Some(start) = std::ptr::NonNull::new(memory as *mut Bucket) else {
+                std::alloc::handle_alloc_error(layout)
+            };
+            #[cfg(target_os = "linux")]
+            {
+                extern "C" {
+                    fn madvise(start: *mut u8, size: usize, advice: i32) -> i32;
+                }
+                const MADV_HUGEPAGE: i32 = 14;
+                madvise(memory, size, MADV_HUGEPAGE);
+            }
+            Buckets { start, layout }
+        }
+    }
+}
+
+impl Drop for Buckets {
+    fn drop(&mut self) {
+        unsafe { std::alloc::dealloc(self.start.as_ptr() as *mut u8, self.layout) }
+    }
+}
+
+impl std::ops::Deref for Buckets {
+    type Target = [Bucket];
+
+    fn deref(&self) -> &[Bucket] {
+        let count = self.layout.size() / std::mem::size_of::<Bucket>();
+        unsafe { std::slice::from_raw_parts(self.start.as_ptr(), count) }
+    }
+}
+
+impl std::ops::DerefMut for Buckets {
+    fn deref_mut(&mut self) -> &mut [Bucket] {
+        let count = self.layout.size() / std::mem::size_of::<Bucket>();
+        unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), count) }
+    }
+}
+
 //A fixed-size table of positions that is kept from one turn to the next. A full
 //bucket loses its shallowest entry, counting each turn of age as some depth.
 struct Table {
-    buckets: Vec<Bucket>,
+    buckets: Buckets,
     age: u8,                //of 64, x 4
 }
 
 impl Table {
     fn new(mb: usize) -> Self {
         let count = (mb.max(1) << 20) / std::mem::size_of::<Bucket>();
-        Table { buckets: vec![Bucket([EMPTY; WAYS]); 1 << count.ilog2()], age: 0 }
+        Table { buckets: Buckets::new(1 << count.ilog2()), age: 0 }
     }
 
     fn next_turn(&mut self) {
@@ -327,10 +384,15 @@ struct Search<'a, E: Evaluator> {
     fresh: bool,                //whether it is from the depth being searched
 }
 
+//Castling, by the king taking its own rook, is not one.
+#[inline(always)]
 fn is_capture(board: &Board, mv: Move) -> bool {
-    uci::is_capture(board, mv) && !uci::is_castling(board, mv)
+    board.colors(!board.side_to_move()).has(mv.to)
+        || mv.from.file() != mv.to.file() && !board.occupied().has(mv.to)
+            && board.pieces(Piece::Pawn).has(mv.from)
 }
 
+#[inline(always)]
 fn is_quiet(board: &Board, mv: Move) -> bool {
     mv.promotion.is_none() && !is_capture(board, mv)
 }
@@ -662,11 +724,13 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
         let selective = self.engine.selective;
         let in_check = !self.line[ply].board.checkers().is_empty();
-        if !self.has_move(ply) {
-            return if in_check { ply as i32 - MATE } else { 0 };
+        //Being mated shows below, when no move is found. Stalemate is only looked for
+        //where it is likely, as this takes time.
+        if !in_check && (!selective || !has_pieces(&self.line[ply].board)) && !self.has_move(ply) {
+            return 0;
         }
         if self.drawn(ply) {
-            return 0;
+            return if in_check && !self.has_move(ply) { ply as i32 - MATE } else { 0 };
         }
         if ply >= MAX_PLY {
             return self.evaluate(ply);
@@ -732,6 +796,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     break;
                 }
             }
+        }
+        if best == -INF {
+            return ply as i32 - MATE;
         }
         if selective {
             let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
@@ -902,7 +969,11 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 continue;
             }
             let quiet = is_quiet(&self.line[ply].board, mv);
-            let history = if quiet { self.quiet_history(ply, mv) } else { 0 };
+            let history = match order {
+                _ if !quiet => 0,
+                KILLER.. => self.quiet_history(ply, mv),
+                _ => order,
+            };
             let mut reduction =
                 self.engine.reductions[depth.min(63) as usize][(tried as usize).min(63)];
             if prune && best > -MATE_THRESHOLD {
