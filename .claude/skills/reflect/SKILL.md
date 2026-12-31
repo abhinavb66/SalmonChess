@@ -12,7 +12,7 @@ Review the conversation and persist learnings — to `brain/`, to skill files, o
 
 ## Process
 
-1. **Read `brain/index.md`** to understand what notes already exist
+1. **Read `brain/index.md`** to understand what notes already exist, on the latest `main` and in open pull requests too: another session may have written up the same work
 2. **Scan the conversation** for:
    - Mistakes made and corrections received
    - Workflow patterns for this project
