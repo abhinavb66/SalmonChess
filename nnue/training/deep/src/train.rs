@@ -5,7 +5,7 @@
 use std::thread;
 use std::time::Instant;
 
-use crate::kernels::{add, add_times, dot, gather, pair, pair_back};
+use crate::kernels::{add_rows, add_times, dot, dots, pair, pair_back, spread, STRIP};
 use crate::data::{Position, Positions, Rng, CERTAIN, MEN, UNKNOWN};
 use crate::valuenet::{zone, FIRST, INPUTS, OUTPUTS, SECOND, SUMS, ZONES};
 use crate::weights;
@@ -16,7 +16,7 @@ const LAST_RATE: f32 = 1e-5;
 const LARGEST: f32 = 1.98;
 const LARGEST_LATER: f32 = 7.99;
 
-const HALF: usize = SUMS / 2;
+const STRIPS: usize = SUMS / STRIP;
 
 //Parameters are one array.
 const BIAS: usize = INPUTS * SUMS;              //of the sums, after inputs [INPUTS, SUMS]
@@ -61,6 +61,58 @@ impl<'a> Options<'a> {
     }
 }
 
+//In training, the inputs' weights and the bias are kept a strip of columns at a time:
+//[STRIPS, INPUTS + 1, STRIP], the bias last. With whole rows, 4 KB apart, the parts that
+//are used together would all want the same places in the cache.
+fn to_strips(p: &[f32]) -> Floats {
+    let mut to = zeros(PARAMETERS);
+    to[W1..].copy_from_slice(&p[W1..]);
+    for (i, part) in to[..W1].chunks_exact_mut(STRIP).enumerate() {
+        let (strip, row) = (i / (INPUTS + 1), i % (INPUTS + 1));
+        part.copy_from_slice(&p[row * SUMS + strip * STRIP..][..STRIP]);
+    }
+    to
+}
+
+fn from_strips(p: &[f32]) -> Vec<f32> {
+    let mut to = p.to_vec();
+    for (i, part) in p[..W1].chunks_exact(STRIP).enumerate() {
+        let (strip, row) = (i / (INPUTS + 1), i % (INPUTS + 1));
+        to[row * SUMS + strip * STRIP..][..STRIP].copy_from_slice(part);
+    }
+    to
+}
+
+//Numbers that start at a cache line. Vectors that lie across two take twice as long.
+struct Floats {
+    lines: Vec<Line>,
+    len: usize,
+}
+
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Line([f32; 16]);
+
+fn zeros(len: usize) -> Floats {
+    Floats { lines: vec![Line([0.0; 16]); len.div_ceil(16)], len }
+}
+
+impl std::ops::Deref for Floats {
+    type Target = [f32];
+
+    fn deref(&self) -> &[f32] {
+        //Safety: a Line is 16 floats without gaps, and there are at least `len` of them.
+        unsafe { std::slice::from_raw_parts(self.lines.as_ptr() as *const f32, self.len) }
+    }
+}
+
+impl std::ops::DerefMut for Floats {
+    fn deref_mut(&mut self) -> &mut [f32] {
+        //Safety: as above.
+        unsafe { std::slice::from_raw_parts_mut(self.lines.as_mut_ptr() as *mut f32, self.len) }
+    }
+}
+
 fn sum_up(to: &mut [f32], from: &[f32]) {
     to.iter_mut().zip(from).for_each(|(to, from)| *to += from);
 }
@@ -81,124 +133,219 @@ fn target(p: &Position, result: f32) -> f32 {
 //Both sides' rows in the input weights, as valuenet numbers them: each side sees the
 //board from its end, mirrored if its king is on files a-d, with weights for the zone
 //its king is in. Returns how many.
-fn rows(p: &Position, own: &mut [usize; MEN], other: &mut [usize; MEN]) -> usize {
-    let count = p.men(own);
-    let king = |kind: usize| own[..count].iter().find(|&&m| m / 64 == kind).map_or(0, |&m| m % 64);
+fn rows(p: &Position, own: &mut [u32; MEN], other: &mut [u32; MEN]) -> usize {
+    let mut men = [0; MEN];
+    let count = p.men(&mut men);
+    let king = |kind: usize| men[..count].iter().find(|&&m| m / 64 == kind).map_or(0, |&m| m % 64);
     let mirror = |king: usize| if king % 8 < 4 { 7 } else { 0 };
     let (own_king, other_king) = (king(5), king(11) ^ 56);
     let (own_flip, other_flip) = (mirror(own_king), 56 ^ mirror(other_king));
     let own_zone = 768 * zone(own_king ^ own_flip);
     let other_zone = 768 * zone(other_king ^ mirror(other_king));
-    for i in 0..count {
-        let man = own[i];
-        own[i] = own_zone + (man ^ own_flip);
-        other[i] = other_zone + (((man + 384) % 768) ^ other_flip);
+    for (i, man) in men[..count].iter().enumerate() {
+        own[i] = (own_zone + (man ^ own_flip)) as u32;
+        other[i] = (other_zone + (((man + 384) % 768) ^ other_flip)) as u32;
     }
     count
 }
 
-//The working memory of one pass.
+//Positions worked on together. Most of the time goes into fetching weights from memory,
+//so everything that uses the same ones is done at once: a strip of columns at a time for
+//the inputs, and the positions with the same output for the layer after them.
+const GROUP: usize = 256;
+
+//The working memory of a pass.
 struct Work {
-    sums: Vec<f32>,             //both sides'
-    pairs: Vec<f32>,
-    back_pairs: Vec<f32>,
-    back: Vec<f32>,             //of the sums
+    sums: Floats,             //[STRIPS, 2 * GROUP, STRIP], and on the way back their slopes
+    pairs: Floats,            //[4, SUMS]
+    back_pairs: Floats,
+    rows: Vec<[u32; MEN]>,      //[GROUP, 2]
+    counts: Vec<usize>,         //of men
+    places: Vec<u32>,           //the sums that each row is part of, row after row
+    starts: Vec<u32>,           //of each row in places
 }
 
-//Adds one position's squared error, and its gradient if asked to.
+//The layers after the sums, for up to 4 positions with the same number of men / 4. Adds up
+//their squared errors, and if asked to their gradient, leaving the slopes of the sums
+//in their place.
 #[inline(always)]
-fn learn(
-    p: &[f32], position: &Position, result: f32, work: &mut Work, gradient: Option<&mut [f32]>,
+fn layers(
+    p: &[f32], positions: &[Position], group: &[usize], output: usize, result: f32,
+    work: &mut Work, gradient: Option<&mut [f32]>,
 ) -> f64 {
-    let (mut own, mut other) = ([0; MEN], [0; MEN]);
-    let count = rows(position, &mut own, &mut other);
-    let (own, other) = (&own[..count], &other[..count]);
-    let output = (count - 2) / 4;
-    let Work { sums, pairs, back_pairs, back } = work;
-    {
-        let (a, b) = sums.split_at_mut(SUMS);
-        gather(&p[..BIAS], &p[BIAS..W1], own, a);
-        gather(&p[..BIAS], &p[BIAS..W1], other, b);
+    let Work { sums, pairs, back_pairs, .. } = work;
+    //A sum is paired with the one half of them further on.
+    let (sums, partners) = sums.split_at_mut(STRIPS / 2 * 2 * GROUP * STRIP);
+    let places = |k: usize| {
+        (0..STRIPS).map(move |i| {
+            let (side, strip) = (i / (STRIPS / 2), i % (STRIPS / 2));
+            ((strip * 2 * GROUP + 2 * group[k] + side) * STRIP, k * SUMS + i * STRIP)
+        })
+    };
+    for k in 0..group.len() {
+        for (from, to) in places(k) {
+            pair(&sums[from..][..STRIP], &partners[from..][..STRIP], &mut pairs[to..][..STRIP]);
+        }
     }
-    for (side, pairs) in pairs.chunks_exact_mut(HALF).enumerate() {
-        pair(&sums[side * SUMS..][..SUMS], pairs);
-    }
-
     let w1 = &p[W1 + output * FIRST * SUMS..][..FIRST * SUMS];
-    let mut h1 = [0f32; FIRST];
-    let mut x1 = [0f32; 2 * FIRST];
+    let mut h1 = [[0f32; FIRST]; 4];
     for i in 0..FIRST {
-        h1[i] = p[B1 + output * FIRST + i] + dot(&w1[i * SUMS..][..SUMS], pairs);
-        x1[i] = h1[i].clamp(0.0, 1.0);
-        x1[FIRST + i] = (h1[i] * h1[i]).min(1.0);
+        let sum = dots(&w1[i * SUMS..][..SUMS], pairs);
+        for k in 0..4 {
+            h1[k][i] = p[B1 + output * FIRST + i] + sum[k];
+        }
     }
     let w2 = &p[W2 + output * SECOND * 2 * FIRST..][..SECOND * 2 * FIRST];
-    let mut h2 = [0f32; SECOND];
-    let mut x2 = [0f32; SECOND];
-    for i in 0..SECOND {
-        h2[i] = p[B2 + output * SECOND + i] + dot(&w2[i * 2 * FIRST..][..2 * FIRST], &x1);
-        x2[i] = h2[i].clamp(0.0, 1.0);
-    }
     let w3 = &p[W3 + output * SECOND..][..SECOND];
-    let chance = sigmoid(p[B3 + output] + dot(w3, &x2));
-    let miss = chance - target(position, result);
-    let error = (miss * miss) as f64;
+    let mut slopes = [[0f32; 4]; FIRST];
+    let mut error = 0.0;
+    let mut gradient = gradient;
+    for k in 0..group.len() {
+        let h1 = &h1[k];
+        let mut x1 = [0f32; 2 * FIRST];
+        for i in 0..FIRST {
+            x1[i] = h1[i].clamp(0.0, 1.0);
+            x1[FIRST + i] = (h1[i] * h1[i]).min(1.0);
+        }
+        let mut h2 = [0f32; SECOND];
+        let mut x2 = [0f32; SECOND];
+        for i in 0..SECOND {
+            h2[i] = p[B2 + output * SECOND + i] + dot(&w2[i * 2 * FIRST..][..2 * FIRST], &x1);
+            x2[i] = h2[i].clamp(0.0, 1.0);
+        }
+        let chance = sigmoid(p[B3 + output] + dot(w3, &x2));
+        let miss = chance - target(&positions[group[k]], result);
+        error += (miss * miss) as f64;
 
+        let Some(g) = gradient.as_deref_mut() else { continue };
+        let slope = 2.0 * miss * chance * (1.0 - chance);
+        g[B3 + output] += slope;
+        add_times(&mut g[W3 + output * SECOND..][..SECOND], slope, &x2);
+        let mut back1 = [0f32; 2 * FIRST];
+        for i in 0..SECOND {
+            if h2[i] > 0.0 && h2[i] < 1.0 {
+                let slope = slope * w3[i];
+                g[B2 + output * SECOND + i] += slope;
+                let at = (output * SECOND + i) * 2 * FIRST;
+                add_times(&mut g[W2 + at..][..2 * FIRST], slope, &x1);
+                add_times(&mut back1, slope, &w2[i * 2 * FIRST..][..2 * FIRST]);
+            }
+        }
+        for i in 0..FIRST {
+            let slope = &mut slopes[i][k];
+            if h1[i] > 0.0 && h1[i] < 1.0 {
+                *slope += back1[i];
+            }
+            if h1[i].abs() < 1.0 {
+                *slope += back1[FIRST + i] * 2.0 * h1[i];
+            }
+            g[B1 + output * FIRST + i] += *slope;
+        }
+    }
     let Some(g) = gradient else { return error };
-    let slope = 2.0 * miss * chance * (1.0 - chance);
-    g[B3 + output] += slope;
-    add_times(&mut g[W3 + output * SECOND..][..SECOND], slope, &x2);
-    let mut back1 = [0f32; 2 * FIRST];
-    for i in 0..SECOND {
-        if h2[i] > 0.0 && h2[i] < 1.0 {
-            let slope = slope * w3[i];
-            g[B2 + output * SECOND + i] += slope;
-            let at = (output * SECOND + i) * 2 * FIRST;
-            add_times(&mut g[W2 + at..][..2 * FIRST], slope, &x1);
-            add_times(&mut back1, slope, &w2[i * 2 * FIRST..][..2 * FIRST]);
-        }
-    }
     back_pairs.fill(0.0);
-    for i in 0..FIRST {
-        let mut slope = 0.0;
-        if h1[i] > 0.0 && h1[i] < 1.0 {
-            slope += back1[i];
-        }
-        if h1[i].abs() < 1.0 {
-            slope += back1[FIRST + i] * 2.0 * h1[i];
-        }
-        if slope != 0.0 {
-            g[B1 + output * FIRST + i] += slope;
-            add_times(&mut g[W1 + (output * FIRST + i) * SUMS..][..SUMS], slope, pairs);
-            add_times(back_pairs, slope, &w1[i * SUMS..][..SUMS]);
+    for (i, slopes) in slopes.iter().enumerate() {
+        if *slopes != [0.0; 4] {
+            let g = &mut g[W1 + (output * FIRST + i) * SUMS..][..SUMS];
+            spread(g, &w1[i * SUMS..][..SUMS], slopes, pairs, back_pairs);
         }
     }
-    for (side, slopes) in back_pairs.chunks_exact(HALF).enumerate() {
-        pair_back(&sums[side * SUMS..][..SUMS], slopes, &mut back[side * SUMS..][..SUMS]);
-    }
-    for (side, rows) in [own, other].into_iter().enumerate() {
-        let back = &back[side * SUMS..][..SUMS];
-        add(&mut g[BIAS..W1], back);
-        for &row in rows {
-            add(&mut g[row * SUMS..][..SUMS], back);
+    for k in 0..group.len() {
+        for (to, from) in places(k) {
+            let slopes = &back_pairs[from..][..STRIP];
+            pair_back(&mut sums[to..][..STRIP], &mut partners[to..][..STRIP], slopes);
         }
     }
     error
 }
 
-//The summed squared error in expected results. Adds up its gradient if asked to.
-fn pass(p: &[f32], positions: &[Position], result: f32, mut gradient: Option<&mut [f32]>) -> f64 {
-    let zeros = |n| vec![0f32; n];
+//The summed squared error in expected results. Adds up its gradient if asked to. Both
+//have the inputs in strips.
+fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<&mut [f32]>) -> f64 {
     let mut work = Work {
-        sums: zeros(2 * SUMS), pairs: zeros(SUMS), back_pairs: zeros(SUMS), back: zeros(2 * SUMS),
+        sums: zeros(GROUP * 2 * SUMS),
+        pairs: zeros(4 * SUMS),
+        back_pairs: zeros(4 * SUMS),
+        rows: vec![[0; MEN]; 2 * GROUP],
+        counts: vec![0; GROUP],
+        places: vec![0; 2 * GROUP * MEN],
+        starts: vec![0; INPUTS + 1],
     };
-    positions.iter().map(|x| learn(p, x, result, &mut work, gradient.as_deref_mut())).sum()
+    let mut error = 0.0;
+    let mut left = positions.iter().copied().flatten().copied();
+    let mut positions = Vec::with_capacity(GROUP);
+    loop {
+        positions.clear();
+        positions.extend(left.by_ref().take(GROUP));
+        if positions.is_empty() {
+            return error;
+        }
+        for (i, position) in positions.iter().enumerate() {
+            let [own, other] = &mut work.rows[2 * i..][..2] else { unreachable!() };
+            work.counts[i] = rows(position, own, other);
+        }
+        let sides = 2 * positions.len();
+        for (weights, sums) in p[..W1].chunks_exact((INPUTS + 1) * STRIP)
+            .zip(work.sums.chunks_exact_mut(2 * GROUP * STRIP))
+        {
+            for (side, sums) in sums.chunks_exact_mut(STRIP).take(sides).enumerate() {
+                sums.copy_from_slice(&weights[INPUTS * STRIP..]);
+                add_rows(sums, weights, &work.rows[side][..work.counts[side / 2]]);
+            }
+        }
+
+        let mut order = [0; GROUP];
+        let mut total = 0;
+        for output in 0..OUTPUTS {
+            let first = total;
+            for i in 0..positions.len() {
+                if (work.counts[i] - 2) / 4 == output {
+                    order[total] = i;
+                    total += 1;
+                }
+            }
+            for group in order[first..total].chunks(4) {
+                error += layers(p, &positions, group, output, result, &mut work, gradient.as_deref_mut());
+            }
+        }
+        assert_eq!(total, positions.len(), "a position has more than 32 men or fewer than 2");
+
+        let Some(g) = gradient.as_deref_mut() else { continue };
+        //which sums each row is part of
+        let Work { sums, rows, counts, places, starts, .. } = &mut work;
+        starts.fill(0);
+        for side in 0..sides {
+            rows[side][..counts[side / 2]].iter().for_each(|&row| starts[row as usize + 1] += 1);
+        }
+        for row in 0..INPUTS {
+            starts[row + 1] += starts[row];
+        }
+        for side in 0..sides {
+            for &row in &rows[side][..counts[side / 2]] {
+                places[starts[row as usize] as usize] = side as u32;
+                starts[row as usize] += 1;      //now the start of the next row
+            }
+        }
+        let all: [u32; 2 * GROUP] = std::array::from_fn(|side| side as u32);
+        for (g, slopes) in g[..W1].chunks_exact_mut((INPUTS + 1) * STRIP)
+            .zip(sums.chunks_exact(2 * GROUP * STRIP))
+        {
+            let mut first = 0;
+            for (g, &end) in g.chunks_exact_mut(STRIP).zip(&starts[..INPUTS]) {
+                if end > first {
+                    add_rows(g, slopes, &places[first as usize..end as usize]);
+                    first = end;
+                }
+            }
+            add_rows(&mut g[INPUTS * STRIP..], slopes, &all[..sides]);
+        }
+    }
 }
 
 fn mean_error(p: &[f32], source: &Source, result: f32, threads: usize) -> f64 {
     let total: f64 = thread::scope(|s| {
         let parts: Vec<_> = source.test.chunks(source.test.len().div_ceil(threads))
-            .map(|part| s.spawn(move || pass(p, part, result, None)))
+            .map(|part| s.spawn(move || pass(p, &[part], result, None)))
             .collect();
         parts.into_iter().map(|t| t.join().unwrap()).sum()
     });
@@ -284,9 +431,9 @@ pub fn train(out: &str, options: &Options) {
         .map(|&(dir, share)| Source::open(dir, (options.batch as f64 * share / shares) as usize))
         .collect();
 
-    let mut p = options.start.map_or_else(initial, read);
-    let (mut mean, mut square) = (vec![0f32; PARAMETERS], vec![0f32; PARAMETERS]);
-    let mut gradients = vec![vec![0f32; PARAMETERS]; threads];
+    let mut p = to_strips(&options.start.map_or_else(initial, read));
+    let (mut mean, mut square) = (zeros(PARAMETERS), zeros(PARAMETERS));
+    let mut gradients: Vec<_> = (0..threads).map(|_| zeros(PARAMETERS)).collect();
     let steps = (options.millions * 1e6 / options.batch as f64) as usize;
     let (start, result) = (Instant::now(), options.result);
     for step in 1..=steps {
@@ -296,11 +443,10 @@ pub fn train(out: &str, options: &Options) {
                 let (p, batches) = (&p, &batches);
                 s.spawn(move || {
                     gradient.fill(0.0);
-                    for batch in batches {
-                        let n = batch.len();
-                        let part = &batch[n * i / threads..n * (i + 1) / threads];
-                        pass(p, part, result, Some(&mut *gradient));
-                    }
+                    let parts: Vec<_> = batches.iter()
+                        .map(|batch| &batch[batch.len() * i / threads..batch.len() * (i + 1) / threads])
+                        .collect();
+                    pass(p, &parts, result, Some(gradient));
                 });
             }
         });
@@ -347,7 +493,7 @@ pub fn train(out: &str, options: &Options) {
                 print!("  {name} {:.5}", mean_error(&p, source, result, threads));
             }
             println!();
-            save(out, &p);
+            save(out, &from_strips(&p));
         }
     }
 }
@@ -394,11 +540,11 @@ mod tests {
 
     #[test]
     fn gradient_matches_small_steps() {
-        let mut p = initial();
+        let mut p = to_strips(&initial());
         let positions: Vec<_> =
             FENS.iter().map(|f| Position::from_board(&f.parse().unwrap(), 9000, -1)).collect();
-        let mut g = vec![0.0; PARAMETERS];
-        pass(&p, &positions, 0.3, Some(&mut g));
+        let mut g = zeros(PARAMETERS);
+        pass(&p, &[&positions], 0.3, Some(&mut g));
         let mut rng = Rng(3);
         for (range, step) in LAYOUT.iter().scan(0, |from, &to| {
             let range = *from..to;
@@ -412,7 +558,7 @@ mod tests {
                 let old = p[i];
                 let mut error = |x: f32| {
                     p[i] = x;
-                    pass(&p, &positions, 0.3, None)
+                    pass(&p, &[&positions], 0.3, None)
                 };
                 let slope = (error(old + step) - error(old - step)) / (2.0 * step as f64);
                 p[i] = old;
@@ -426,6 +572,8 @@ mod tests {
     #[test]
     fn integers_match_floats() {
         let p = initial();
+        let strips = to_strips(&p);
+        assert!(p == from_strips(&strips) && p[..] != strips[..]);
         let path = std::env::temp_dir().join(format!("deep-train-test-{}", std::process::id()));
         let path = path.to_str().unwrap();
         weights::write(path, &p);
@@ -435,7 +583,7 @@ mod tests {
             let board: cozy_chess::Board = fen.parse().unwrap();
             let position = Position::from_board(&board, 0, 0);
             //with a target of a half, the error gives the chance away
-            let miss = pass(&p, &[position], 0.0, None).sqrt();
+            let miss = pass(&strips, &[&[position]], 0.0, None).sqrt();
             let logit = ((0.5 + miss) / (0.5 - miss)).ln();
             let centipawns = net.eval(&net.root(&board), &board).abs() as f64;
             assert!((centipawns - logit * 121.2).abs() < 4.0, "{fen}: {centipawns} {logit}");
