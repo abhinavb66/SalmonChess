@@ -160,6 +160,22 @@ counts), so change both together.
   the parent; the net's sigmoid value maps via `q = 2v - 1`.
 - Comments use `#comment` (no leading space) to match the existing style.
 
+## Brain
+
+`brain/` holds what we learned the hard way: lessons, measurements and what was tried.
+This file says how the project is; the brain says what misled us. Its index:
+
+@brain/index.md
+
+- **Read first.** Before acting, read the notes that touch your task.
+- **Write** after a mistake, a correction or a surprising result (`/reflect`). One topic
+  per file. Delete notes that are no longer true.
+- **This repository is public.** Only project-technical content goes in: nothing about
+  the owner, no secrets, no quotes from conversations. Anything personal or shared
+  between projects belongs in the owner's private agent memory.
+- `/ruminate` mines past conversations and `/meditate` prunes. Both are for occasional use.
+- A hook rebuilds the index after edits. `test_brain.py` checks it.
+
 ## Running and testing
 
 Install play-time dependencies (see `requirements.txt`):
@@ -206,6 +222,7 @@ python3 test_ci_bench.py        # CI: benchmark positions + signature
 python3 test_ci_report.py       # CI: PR report rendering + pass/fail
 python3 test_ci_workflow.py     # CI: step shell vs stub tools (needs bash, jq)
 python3 test_ui_server.py       # web UI server (fake UCI client, no engines)
+python3 test_brain.py           # brain/: index up to date, links resolve, the index hook
 ```
 
 Benchmarks: `bench_speed.py` (the Python Salmon's nps), `bench_mcts.py` (MCTS sims/s,
@@ -329,6 +346,15 @@ Deferred follow-ups, roughly by impact per effort:
   and eval/search biased toward simplification, fortresses and repetition),
   measured by draw rate against Drawfish. Proposal:
   `docs/superpowers/specs/2026-12-27-drawing-engine-proposal.md`.
+
+### Tooling
+- **A verify skill** (`disable-model-invocation: true`, so it runs only when asked)
+  that drives the engines as a user would, over UCI and in the web UI, never through
+  search internals. Start with a `doctor` step: is the Rust build fresh, does each
+  engine play Rust or Python, are the nets and Stockfish there? Require proof of both
+  the trigger and the end state, wait on `readyok`/`bestmove` instead of sleeping,
+  check the rules against `python-chess`, keep one page per engine under
+  `references/features/`, and isolate parallel runs from the main checkout's build.
 
 ### CI
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
