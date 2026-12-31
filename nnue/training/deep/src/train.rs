@@ -284,16 +284,30 @@ pub fn train(out: &str, options: &Options) {
     }
 }
 
-//Prints how large each network's evaluations are, on average, for the same positions.
-pub fn sizes(dir: &str, paths: &[&str]) {
+//Compares networks on the last positions of a folder, which training leaves out: how
+//large their evaluations are on average, and their mean squared error in expected
+//results, as they are and with the scale that suits them best.
+pub fn compare(dir: &str, paths: &[&str]) {
     use crate::ab::Evaluator;
     let positions = Positions::open(dir);
-    let boards: Vec<_> = positions.slice(0, 100_000).iter().filter_map(|p| p.board()).collect();
+    let (mut held_out, end) = (Vec::<Position>::new(), positions.len());
+    let first = end - HELD_OUT.min(end);
+    while first + held_out.len() < end {
+        held_out.extend(positions.slice(first + held_out.len(), HELD_OUT));
+    }
+    let cases: Vec<(cozy_chess::Board, f32)> =
+        held_out.iter().filter_map(|p| Some((p.board()?, target(p, 0.0)))).collect();
     for path in paths {
         let net = weights::read(path);
-        let sum: f64 = boards.iter()
-            .map(|b| net.eval(&net.root(b), b).clamp(-1000, 1000).abs() as f64)
-            .sum();
-        println!("{path}: {:.1} centipawns from 0 on average", sum / boards.len() as f64);
+        let values: Vec<f32> =
+            cases.iter().map(|(board, _)| net.eval(&net.root(board), board) as f32).collect();
+        let error = |scale: f32| {
+            let misses = values.iter().zip(&cases).map(|(v, case)| sigmoid(*v * scale / 121.2) - case.1);
+            misses.map(|miss| (miss * miss) as f64).sum::<f64>() / cases.len() as f64
+        };
+        let size = values.iter().map(|v| v.abs().min(1000.0)).sum::<f32>() / cases.len() as f32;
+        let scales = (4..40).map(|i| i as f32 / 10.0);
+        let best = scales.min_by(|&a: &f32, &b: &f32| error(a).total_cmp(&error(b))).unwrap();
+        println!("{path}: size {size:.1}, error {:.5}, scaled by {best:.1} {:.5}", error(1.0), error(best));
     }
 }

@@ -2,11 +2,12 @@
 //nnue/training/deep/README.md:
 //
 //  deep-train games <out dir> <parquet file>...      positions from people's games
-//  deep-train search <out dir> <weights> <minutes>   positions from DeepSalmon's searches
+//  deep-train search <out dir> <weights> <minutes>   positions from DeepSalmon's searches,
+//                                                    for label/ to score
 //  deep-train binpack <out dir> <one in> <millions>  Stockfish's published positions, on stdin
 //  deep-train train <weights out> --from <dir>[:share]... [--millions 600] [--result 0]
 //      [--rate 0.001] [--start <weights>]
-//  deep-train sizes <dir> <weights>...               average size of their evaluations
+//  deep-train compare <dir> <weights>...             their errors and average size
 
 //The searches and the inference are the engine's own.
 #[allow(dead_code)]
@@ -49,10 +50,10 @@ fn main() {
         ["binpack", out, one_in, millions] => binpack::convert_stream(
             out, one_in.parse().expect("one in"), millions.parse().expect("millions"),
         ),
-        ["sizes", dir, ref paths @ ..] => train::sizes(dir, paths),
+        ["compare", dir, ref paths @ ..] => train::compare(dir, paths),
         ["train", out, ref options @ ..] => train::train(out, &train::Options::parse(options)),
         _ => {
-            eprintln!("usage: deep-train games|search|binpack|train|sizes ... (see README.md)");
+            eprintln!("usage: deep-train games|search|binpack|train|compare ... (see README.md)");
             std::process::exit(2);
         }
     }
