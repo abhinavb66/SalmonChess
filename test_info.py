@@ -17,7 +17,7 @@ import SalmonPolicy
 import common
 import minimax
 import rust_minimax
-from nnue import alphabeta, deep, mcts, network, rust_alphabeta, rust_deep, rust_engine
+from nnue import alphabeta, deep, mcts, network, rust_alphabeta, rust_deep, rust_engine, valuenet
 from test_rust_alphabeta import dyadic_net
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,13 +46,13 @@ def assert_legal_line(fen, pv):
 
 
 def alphabeta_searches():
-    net = dyadic_net()
+    net, deep_net = dyadic_net(), valuenet.make_random_net()
     out = [("salmon python", lambda b, **kw: minimax.bestMove(b, time=math.inf, **kw),
             lambda: minimax.nodes),
            ("pure python", lambda b, **kw: alphabeta.bestMove(b, time=math.inf, net=net, **kw),
             lambda: alphabeta.nodes),
            #a new engine each time, or the second search would remember the first
-           ("deep python", lambda b, **kw: deep.bestMove(b, time=math.inf, net=net, **kw),
+           ("deep python", lambda b, **kw: deep.bestMove(b, time=math.inf, net=deep_net, **kw),
             lambda: deep.nodes)]
     if rust_minimax.AVAILABLE:
         out.append(("salmon rust", lambda b, **kw: rust_minimax.bestMove(b, time=math.inf, **kw),
@@ -65,7 +65,7 @@ def alphabeta_searches():
     if rust_deep.AVAILABLE:
         out.append(("deep rust",
                     lambda b, **kw: rust_deep.bestMove(
-                        b, time=math.inf, engine=rust_deep.make_engine(net, quant=False), **kw),
+                        b, time=math.inf, engine=rust_deep.make_engine(deep_net), **kw),
                     lambda: rust_deep.nodes))
     return out
 
