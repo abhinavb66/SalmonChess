@@ -1,13 +1,16 @@
 //Scores positions with Stockfish's evaluation (its networks, no search). It replaces
 //Stockfish's own main.cpp.
-//  label <folder>        sets the values in a folder of training positions
+//  label <folder>        sets the values in a folder of training positions, and shuffles
+//                        each part: in the order they were found, scoring is faster
 //  label raw <file>      prints the scores of a file's positions, as 16-bit numbers
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -129,6 +132,7 @@ int main(int argc, char* argv[]) {
                 auto records = read(paths[n]);
                 for (Record& r : records)
                     r.value = value_of(scorer.score(r));
+                std::shuffle(records.begin(), records.end(), std::mt19937_64(n));
                 std::string copy = paths[n] + ".tmp";
                 FILE*       f    = std::fopen(copy.c_str(), "wb");
                 if (!f || std::fwrite(records.data(), sizeof(Record), records.size(), f) != records.size()

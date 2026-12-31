@@ -108,5 +108,5 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
         }
     });
     println!("{} games, {} positions", games.into_inner(), kept.into_inner());
-    writer.finish();
+    //label/ shuffles them
 }
