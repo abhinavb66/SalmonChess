@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cozy_chess::{Board, Move};
 
 use crate::ab::Evaluator;
-use crate::data::{find_move, is_quiet, Writer, SCORE_LIMIT};
+use crate::data::{find_move, is_quiet, Rng, Writer, SCORE_LIMIT};
 use crate::deep::Engine;
 use crate::uci;
 use crate::valuenet::ValueNet;
@@ -25,18 +25,6 @@ const DEPTH: u32 = 7;           //of DeepSalmon's searches
 const LABEL_DEPTH: u32 = 5;     //of Stockfish's
 const SAMPLE: u64 = 45;         //one evaluated position in this many is kept
 const DECIDED: i32 = 1500;
-
-struct Rng(u64);
-
-impl Rng {
-    //splitmix64
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        (z ^ (z >> 31)) % n
-    }
-}
 
 //The network, noting some of the positions it is asked about.
 struct Sampler<'a> {

@@ -43,6 +43,18 @@ fn inputs(board: &Board) -> [u16; MEN] {
     inputs
 }
 
+pub struct Rng(pub u64);
+
+impl Rng {
+    //splitmix64
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % n
+    }
+}
+
 pub struct Writer {
     inputs: BufWriter<File>,
     scores: BufWriter<File>,
@@ -85,6 +97,19 @@ impl Positions {
         let (_, inputs, _) = unsafe { inputs.align_to::<[u16; MEN]>() };
         let (_, scores, _) = unsafe { scores.align_to::<i16>() };
         Positions { inputs, scores }
+    }
+
+    //A copy in random order, held in memory.
+    pub fn shuffled(&self) -> Positions {
+        let mut order: Vec<u32> = (0..self.len() as u32).collect();
+        let mut rng = Rng(1);
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.below(i as u64 + 1) as usize);
+        }
+        Positions {
+            inputs: order.iter().map(|&i| self.inputs[i as usize]).collect::<Vec<_>>().leak(),
+            scores: order.iter().map(|&i| self.scores[i as usize]).collect::<Vec<_>>().leak(),
+        }
     }
 
     pub fn len(&self) -> usize {

@@ -578,12 +578,10 @@ class _Search:
                     reduction -= 1024 * (len(self.line[ply + 1].board.checkers()) > 0)
                     shallow = max(min(1, deeper), min(deeper, deeper - _div(reduction, 1024)))
                 #Later moves only have to be shown to be worse, which a null window does
-                #cheaply; one that isn't gets its full depth (one less if it is barely better
-                #than the best so far), then the full window.
+                #cheaply; one that isn't gets its full depth, then the full window.
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, True)
                 if score > alpha and shallow < deeper:
-                    again = deeper - (score < best + 8)
-                    score = -self.negamax(ply + 1, again, -alpha - 1, -alpha, not cut)
+                    score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, not cut)
             if len(tried) == 1 or (score > alpha and pv):
                 score = -self.negamax(ply + 1, deeper, -beta, -alpha, not pv and not cut)
             if score > best:

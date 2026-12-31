@@ -22,8 +22,8 @@ the training pipeline):
   or bench.
 - **DeepSalmon** (`DeepSalmon.py`) — the strongest: a selective alpha-beta
   search that gives unpromising moves less depth and remembers what it learned
-  from turn to turn. It scores positions with the average of the net's value head
-  and Salmon's evaluation.
+  from turn to turn. It scores positions with a network of its own, trained on
+  positions from people's games and from its own searches.
 
 All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
@@ -107,17 +107,25 @@ and all five are playable in the local web UI.
   `SALMON_NNUE_PURE_POLICY=1` (off by default, Python only) ranks quiet moves by
   the policy head: ~5-8% fewer nodes, no demonstrated strength gain (+33 Elo,
   95% CI -18 to +85, 96 games).
-- `DeepSalmon.py` / `nnue/deep.py` — thin entry point and Python search, with the
-  same net loading as SalmonNNUE. Unlike the other searches, an `Engine` object
+- `DeepSalmon.py` / `nnue/deep.py` — thin entry point and Python search. Loads the
+  net from `$SALMON_DEEP_NET`, else its own `_DEFAULT_NET`, else random weights
+  that only know what pieces are worth. Unlike the other searches, an `Engine` object
   keeps its table and move statistics between turns, so a fixed-depth result
   depends on what was searched before: call `clear()` for a repeatable one.
   Every pruning rule was kept because it won a match; the results are in
   `docs/superpowers/plans/2026-12-30-deepsalmon.md`. `selective=False` turns
   all of them off. `SALMON_DEEP_ENGINE=python` forces the Python search.
+- `nnue/valuenet.py` — DeepSalmon's network: a value head only, seen from each
+  side with its own king on files e-h, 512 sums per side, clamped and squared, then
+  one of 8 outputs by piece count. Whole numbers throughout, so Python and Rust give
+  the same score to the last centipawn.
 - `nnue/training/gen_data.py` — parallel, resumable Stockfish labeling of
   sampled positions into `data/shard_*.npz` (gitignored).
 - `nnue/training/train.py` — PyTorch training (torch is training-only;
   play-time inference is NumPy) exporting to the `.npz` the engine loads.
+- `nnue/training/deep/` — a Rust program that makes the training positions for
+  DeepSalmon's net and trains it. It compiles the engine's own `rust/src/` files, so
+  a change there can break it. `nnue/training/deep_weights.py` converts its output.
 - `UI/` — Flask + plain-JS ES modules + cm-chessboard 8.12.12 (no jQuery,
   no build step) web app driving the engines over UCI as subprocesses
   (`UI/uci_client.py`, which sends each engine the game's start position plus
@@ -139,11 +147,9 @@ counts), so change both together.
   Adapters: `rust_minimax.py`, `nnue/rust_alphabeta.py`.
 - `rust/src/deep.rs` — DeepSalmon's search (`nnue/deep.py`), over the same
   `Evaluator` trait. Adapter: `nnue/rust_deep.py`.
-- `rust/src/mixed.rs` — DeepSalmon's evaluation: the average of the net's and
-  `classic.rs`'s, which beat either alone.
-- `rust/src/fastnet.rs` — the value head for DeepSalmon in integers throughout,
-  approximate like `net.rs`'s int8 path. A net built with `quant=False` uses the
-  exact `net.rs` inference instead (the parity tests).
+- `rust/src/valuenet.rs` — DeepSalmon's network (`nnue/valuenet.py`), with an AVX2
+  path chosen at run time and a portable equivalent. Unlike `net.rs` it is exact on
+  both. It refuses weights large enough to overflow.
 - `rust/src/mcts.rs` — the MCTS (`nnue/mcts.py`). It makes the same decisions
   but stores less: a node gets its children on its second visit and keeps its
   board/accumulator from its eighth, and a tree that reaches 20M nodes is pruned
@@ -246,9 +252,9 @@ Linux runners):
   installed (both imports are asserted, so the parity tests really run).
 - For each engine the diff touches (`ci/matrix.py` maps paths to engines;
   `gauntlet.py`, `openings.txt`, `ci/**`, `requirements.txt`, `common.py`,
-  `rust/**` and the workflow touch all four; SalmonNNUEPure and DeepSalmon also
-  rerun when `SalmonNNUE.py`, `eval.py`, `nnue/network.py` or `nets/**` change,
-  and SalmonNNUEPure when `minimax.py` does, since they borrow from them): a
+  `rust/**` and the workflow touch all four; SalmonNNUEPure also reruns when
+  `SalmonNNUE.py`, `eval.py`, `minimax.py`, `nnue/network.py` or its nets change,
+  and DeepSalmon when `eval.py` does, since they borrow from them): a
   Stockfish gauntlet, one job per (engine, PR or `main`, anchor), plus a speed
   benchmark of both trees (`ci/bench.py`, six positions). The harness always
   comes from the PR; only the engine under test is checked out at the other ref.
@@ -310,6 +316,14 @@ ES_SYSTEM_REQUIRED)` for the run's duration; the sweep itself is resumable).
 Measure a candidate via `SALMON_NNUE_NET=nets/salmon_nnue_dev.npz`; commit it
 only if it beats the current default, as the next `nets/salmon_nnue_vN.npz`
 (update `_DEFAULT_NET` in `SalmonNNUE.py` and `nets/README.md` with it).
+
+DeepSalmon's net is trained differently, by a Rust program without torch:
+`nnue/training/deep/README.md` has the steps. Measure a candidate via
+`SALMON_DEEP_NET=nets/deep_salmon_dev.npz`; the winner becomes the next
+`nets/deep_salmon_vN.npz`. **Don't trust its error on positions from games**: one net
+with a quarter less of it than the old evaluation lost to that by 132 Elo, because it
+had never seen the lopsided positions a search visits. The error on positions from
+searches has agreed with the matches so far.
 
 ### Testing notes
 

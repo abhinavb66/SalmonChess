@@ -906,12 +906,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     shallow = (deeper - reduction / 1024).clamp(1.min(deeper), deeper);
                 }
                 //Later moves only have to be shown to be worse, which a null window does
-                //cheaply; one that isn't gets its full depth (one less if it is barely better
-                //than the best so far), then the full window.
+                //cheaply; one that isn't gets its full depth, then the full window.
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, true);
                 if score > alpha && shallow < deeper {
-                    let again = deeper - (score < best + 8) as i32;
-                    score = -self.negamax(ply + 1, again, -alpha - 1, -alpha, !cut);
+                    score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, !cut);
                 }
             }
             if tried == 1 || (score > alpha && pv) {

@@ -27,7 +27,7 @@ done
 cd - && $T games ../../../data/games ../../../data/data_*.parquet
 
 # 2. DeepSalmon's searches, here for an hour. The folder must be new.
-(cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v1.npz data/now.bin)
+(cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v2.npz data/now.bin)
 $T search ../../../data/search ../../../data/now.bin 60
 
 # 3. Train, and turn the result into a net the engine can load
@@ -36,10 +36,15 @@ cd ../../.. && python3 -m nnue.training.deep_weights data/new.bin nets/deep_salm
 SALMON_DEEP_NET=nets/deep_salmon_dev.npz python3 DeepSalmon.py
 ```
 
-`train` reports the mean squared error in winning chances on positions it held out. A
-lower error on searches has usually meant a stronger engine; a lower error on games alone
-has not. Only a match decides: commit a net as the next `nets/deep_salmon_vN.npz` if it
-beats the current one, and update `_DEFAULT_NET` in `DeepSalmon.py` and `nets/README.md`.
+More positions from searches have helped every time so far, best made with the newest
+net. To train on several folders of them, join their `inputs.bin` files with `cat`, and
+their `scores.bin` files in the same order.
+
+`train` reports the mean squared error in winning chances on positions it held out, the
+last 262,144 of each folder. A lower error on searches has usually meant a stronger
+engine; a lower error on games alone has not. Only a match decides: commit a net as the
+next `nets/deep_salmon_vN.npz` if it beats the current one, and update `_DEFAULT_NET` in
+`DeepSalmon.py` and `nets/README.md`.
 
 `target-cpu=native` (`.cargo/config.toml`) makes training much faster, but the program
 then runs only on the kind of machine it was built on.

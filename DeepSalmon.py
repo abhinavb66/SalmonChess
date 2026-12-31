@@ -14,7 +14,7 @@ VERSION = "0.2"
 #Trained nets are versioned artifacts in nets/ (see nets/README.md).
 #SALMON_DEEP_NET plays another one.
 _DEFAULT_NET = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "nets", "deep_salmon_v1.npz")
+                            "nets", "deep_salmon_v2.npz")
 
 
 def _load_net():

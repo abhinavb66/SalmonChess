@@ -4,12 +4,12 @@
 use std::thread;
 use std::time::Instant;
 
-use crate::data::{Positions, MEN, NONE};
+use crate::data::{Positions, Rng, MEN, NONE};
 use crate::valuenet::{HIDDEN, INPUTS, OUTPUTS};
 use crate::weights;
 
 const BATCH: usize = 16_384;
-const HELD_OUT: usize = 1 << 18;        //of each source, for measuring the error
+const HELD_OUT: usize = 1 << 18;        //of each source's end, for measuring the error
 const LARGEST: f32 = 1.98;              //what the integer version can hold
 const CP: f32 = 400.0;                  //centipawns to an output of 1
 const FIRST_RATE: f32 = 1e-3;
@@ -136,13 +136,8 @@ fn mean_error(p: &[f32], positions: Positions, threads: usize) -> f64 {
 }
 
 fn initial() -> Vec<f32> {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut random = |size: f32| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        ((state >> 40) as f32 / (1 << 24) as f32 * 2.0 - 1.0) * size
-    };
+    let mut rng = Rng(0);
+    let mut random = |size: f32| (rng.below(1 << 24) as f32 / (1 << 23) as f32 - 1.0) * size;
     let mut p = vec![0.0; PARAMETERS];
     p[..BIAS].fill_with(|| random(0.06));
     p[BIAS..OUT].fill(0.1);
@@ -177,6 +172,8 @@ pub fn train(out: &str, options: &Options) {
         (all.range(0, n), all.range(n, all.len()))
     };
     let ((games, games_test), (search, search_test)) = (split(options.games), split(options.search));
+    //Neighbours are mostly from the same game; batches need variety.
+    let search = search.shuffled();
     println!("{} positions from games, {} from searches", games.len(), search.len());
     let from_search = (BATCH as f64 * options.share) as usize;
     let mut sources = [
