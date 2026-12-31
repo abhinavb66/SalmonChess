@@ -271,6 +271,7 @@ class _Step:
         self.eval = NONE                #static evaluation, NONE in check
         self.excluded = 0               #left out while testing whether it is the only good move
         self.killers = (0, 0)
+        self.cutoffs = 0            #how many positions here had one, since two plies up began
         self.skip_quiets = False
 
 
@@ -486,6 +487,7 @@ class _Search:
         improving = (not in_check and ply >= 2
                      and (self.line[ply - 2].eval == NONE or eval > self.line[ply - 2].eval))
         self.line[ply + 1].killers = (0, 0)
+        self.line[ply + 2].cutoffs = 0
 
         if selective and not pv and not in_check and not excluded and abs(beta) < MATE_THRESHOLD:
             #The table may know better than the static evaluation.
@@ -586,6 +588,8 @@ class _Search:
                 if selective and depth >= 3 and (quiet or order < 0):
                     reduction += 1024 * (not pv) + 1024 * cut + 512 * (not improving)
                     reduction -= 1024 * (order >= KILLER) + _div(history, 12)
+                    #Replies to the other moves keep refuting them, so probably this one too.
+                    reduction += 1024 * (self.line[ply + 1].cutoffs > 3)
                     reduction -= 1024 * (len(self.line[ply + 1].board.checkers()) > 0)
                     shallow = max(min(1, deeper), min(deeper, deeper - _div(reduction, 1024)))
                 #Later moves only have to be shown to be worse, which a null window does
@@ -603,6 +607,7 @@ class _Search:
                         self.best, self.fresh = (move, score), True
                 if alpha >= beta:
                     self.remember(ply, depth, tried)
+                    here.cutoffs += 1
                     break
         self.path.pop()
         if not tried:

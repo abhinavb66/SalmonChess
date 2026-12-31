@@ -321,6 +321,7 @@ struct Step<S> {
     eval: i32,                  //static evaluation, NONE in check
     excluded: u16,              //move left out while testing whether it is the only good one
     killers: [u16; 2],
+    cutoffs: u32,               //how many positions here had one, since two plies up began
     //Moves still to try, by stage: first the table's, then captures and
     //promotions, killers and other quiet moves, and last the losing captures.
     stage: Stage,
@@ -491,6 +492,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 eval: NONE,
                 excluded: 0,
                 killers: [0; 2],
+                cutoffs: 0,
                 stage: Stage::First,
                 first: 0,
                 noisy: Moves::new(),
@@ -857,6 +859,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let improving = !in_check && ply >= 2
             && (self.line[ply - 2].eval == NONE || eval > self.line[ply - 2].eval);
         self.line[ply + 1].killers = [0; 2];
+        self.line[ply + 2].cutoffs = 0;
 
         if selective && !pv && !in_check && excluded == 0 && beta.abs() < MATE_THRESHOLD {
             //The table may know better than the static evaluation.
@@ -1004,6 +1007,8 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     reduction += if pv { 0 } else { 1024 } + if cut { 1024 } else { 0 };
                     reduction += if improving { 0 } else { 512 };
                     reduction -= if order >= KILLER { 1024 } else { 0 };
+                    //Replies to the other moves keep refuting them, so probably this one too.
+                    reduction += if self.line[ply + 1].cutoffs > 3 { 1024 } else { 0 };
                     reduction -= history / 12;
                     let checks = !self.line[ply + 1].board.checkers().is_empty();
                     reduction -= if checks { 1024 } else { 0 };
@@ -1034,6 +1039,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 if alpha >= beta {
                     self.remember(ply, depth);
+                    self.line[ply].cutoffs += 1;
                     break;
                 }
             }
