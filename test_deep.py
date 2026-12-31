@@ -215,10 +215,7 @@ def test_deep_lines():
 def test_tree_stays_small():
     if not rs:
         return _skip()
-    net = valuenet.make_random_net()
-    half = net.outputs.shape[1] // 2
-    for noise in (slice(64, half), slice(half + 64, None)):     #all but the piece values
-        net.outputs[:, noise] *= 4
+    net = valuenet.make_random_net(noise=4)
     for fen in _random_fens(30, seed=2):
         nodes = _engine(net=net).search(fen, [], 7, 2.0)[2]
         assert nodes < 100_000, f"{nodes} nodes: {fen}"
