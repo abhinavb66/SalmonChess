@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use cozy_chess::{
     get_bishop_moves, get_king_moves, get_knight_moves, get_pawn_attacks, get_rook_moves, BitBoard,
-    Board, Color, Move, Piece, Square,
+    Board, BoardBuilder, Color, Move, Piece, Square,
 };
 
 use crate::ab::{piece_value, Evaluator, Iteration, SearchResult};
@@ -147,6 +147,62 @@ impl<T: Copy> std::ops::DerefMut for Large<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         let count = self.layout.size() / std::mem::size_of::<T>();
         unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), count) }
+    }
+}
+
+//What each man adds to a position's hash, to work out the hash after a move without making
+//it. Only used to load a table entry early, so nothing goes wrong where it doesn't hold:
+//castling, en passant, and moves that take castling rights away.
+struct Keys {
+    men: [[[u64; 64]; 6]; 2],
+    turn: u64,
+}
+
+impl Keys {
+    fn new() -> Box<Keys> {
+        //the hash of a board with only these men, if it is possible
+        let hash = |men: &[(Color, Piece, Square)], side: Color| {
+            let mut builder = BoardBuilder::empty();
+            builder.side_to_move = side;
+            for &(color, piece, square) in men {
+                *builder.square_mut(square) = Some((piece, color));
+            }
+            builder.build().ok().map(|board| board.hash())
+        };
+        let changes = |with: &[_], without: &[_]| {
+            Color::ALL.into_iter().find_map(|side| Some(hash(with, side)? ^ hash(without, side)?))
+        };
+        let mut keys = Box::new(Keys { men: [[[0; 64]; 6]; 2], turn: 0 });
+        for color in Color::ALL {
+            let king = |square| (color, Piece::King, square);
+            let other = |square| (!color, Piece::King, square);
+            for square in Square::ALL {
+                for piece in Piece::ALL {
+                    let key = Square::ALL.into_iter().filter(|&to| to != square).find_map(|to| {
+                        if piece == Piece::King {       //a board has one, so relative to a1
+                            changes(&[king(square), other(to)], &[king(Square::A1), other(to)])
+                        } else {
+                            let home = [Square::A1, Square::H1].into_iter().find(|&s| s != square && s != to)?;
+                            let kings = [king(home), other(to)];
+                            changes(&[kings[0], kings[1], (color, piece, square)], &kings)
+                        }
+                    });
+                    keys.men[color as usize][piece as usize][square as usize] = key.unwrap_or(0);
+                }
+            }
+        }
+        let kings = [(Color::White, Piece::King, Square::A1), (Color::Black, Piece::King, Square::H8)];
+        keys.turn = hash(&kings, Color::White).unwrap() ^ hash(&kings, Color::Black).unwrap();
+        keys
+    }
+
+    fn after(&self, board: &Board, mv: Move) -> u64 {
+        let Some(piece) = board.piece_on(mv.from) else { return 0 };
+        let side = board.side_to_move() as usize;
+        let man = |side: usize, piece: Piece, square: Square| self.men[side][piece as usize][square as usize];
+        board.hash_without_ep() ^ self.turn ^ man(side, piece, mv.from)
+            ^ man(side, mv.promotion.unwrap_or(piece), mv.to)
+            ^ board.piece_on(mv.to).map_or(0, |taken| man(1 - side, taken, mv.to))
     }
 }
 
@@ -296,13 +352,14 @@ impl Moves {
 
     //Takes out the best move, the first of equals. The last move fills its place.
     fn take_best(&mut self) -> Option<(Move, i32)> {
-        let scores = &self.scores[..self.len];
-        let (mut best, mut top) = (0, *scores.first()?);
-        for (i, &score) in scores.iter().enumerate() {
-            if score > top {
-                (best, top) = (i, score);
-            }
+        if self.len == 0 {
+            return None;
         }
+        //The score and the place in one number, so that several are compared at a time. That
+        //leaves a score 24 bits.
+        let keys = self.scores[..self.len].iter().zip(0..);
+        let key = keys.fold(i32::MIN, |top, (score, i)| top.max(score * 256 + 255 - i));
+        let (best, top) = ((255 - (key & 255)) as usize, key >> 8);
         let mv = self.moves[best];
         self.len -= 1;
         self.moves[best] = self.moves[self.len];
@@ -344,6 +401,7 @@ enum Stage {
 
 pub struct Engine {
     table: Table,
+    keys: Box<Keys>,
     memory: Box<Memory>,
     reductions: Box<[[i32; 64]; 64]>,
     selective: bool,
@@ -360,6 +418,7 @@ impl Engine {
         }
         Engine {
             table: Table::new(table_mb),
+            keys: Keys::new(),
             memory: Box::new(Memory {
                 quiet: [[[0; 64]; 64]; 2],
                 follow: [[[[[0; 64]; 6]; 64]; 6]; 2],
@@ -474,10 +533,10 @@ pub fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     side != board.side_to_move()
 }
 
-const FIRST: i32 = 1 << 30;
-const NOISY: i32 = 1 << 28;
-const KILLER: i32 = 1 << 27;
-const LOSING: i32 = -(1 << 28);
+const FIRST: i32 = 1 << 22;
+const NOISY: i32 = 1 << 21;
+const KILLER: i32 = 1 << 20;
+const LOSING: i32 = -(1 << 21);
 
 impl<'a, E: Evaluator> Search<'a, E> {
     fn new(eval: &'a E, engine: &'a mut Engine, board: &Board, game: &[u64]) -> Self {
@@ -581,6 +640,12 @@ impl<'a, E: Evaluator> Search<'a, E> {
         if let Some([a, b, c, d]) = self.last_two(ply) {
             nudge(&mut self.engine.memory.line_correction[a][b][c][d], bonus);
         }
+    }
+
+    //Starts loading the table's entry for the position after a move.
+    #[inline(always)]
+    fn expect(&self, ply: usize, mv: Move) {
+        self.engine.table.prefetch(self.engine.keys.after(&self.line[ply].board, mv));
     }
 
     fn play(&mut self, ply: usize, mv: Move) {
@@ -696,6 +761,8 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 Stage::Noisy => match here.noisy.take_best() {
                     Some((mv, score)) => {
+                        self.expect(ply, mv);
+                        let here = &mut self.line[ply];
                         if selective && !see_ge(&here.board, mv, 0) {
                             here.losing.push(mv, score - NOISY + LOSING);
                             continue;
@@ -711,7 +778,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     }
                 }
                 Stage::Quiet => match here.quiet.take_best() {
-                    Some(next) if !skip_quiets => return Some(next),
+                    Some(next) if !skip_quiets => {
+                        self.expect(ply, next.0);
+                        return Some(next);
+                    }
                     _ => here.stage = Stage::Losing,
                 },
                 Stage::Losing => return here.losing.take_best(),
@@ -748,6 +818,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
 
         //In check there is no safe "do nothing" option, so search every evasion.
+        if let Some(mv) = hit.and_then(|e| unpack(e.mv)) {
+            self.expect(ply, mv);
+        }
         let (mut best, mut raw) = (-INF, NONE);
         if !in_check {
             raw = match hit {
@@ -842,6 +915,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
             (0, Some((mv, _))) => pack(mv),
             _ => hit.map_or(0, |e| e.mv),
         };
+        if let Some(mv) = unpack(first) {
+            self.expect(ply, mv);
+        }
 
         let (mut raw, mut eval) = (NONE, NONE);
         if !in_check && selective {
@@ -1208,5 +1284,35 @@ impl Engine {
         result.best_uci = uci::to_uci(board, best);
         result.nodes = search.nodes;
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    //The hash worked out ahead is that of the position after nearly every move.
+    #[test]
+    fn hash_after_a_move() {
+        let (keys, mut right, mut all) = (Keys::new(), 0, 0);
+        for start in 0..20 {
+            let mut board = Board::default();
+            for turn in 0..120 {
+                let moves = uci::legal_moves(&board);
+                if moves.is_empty() {
+                    break;
+                }
+                for &mv in &moves {
+                    let mut after = board.clone();
+                    after.play_unchecked(mv);
+                    let rights = Color::ALL.iter().all(|&c| after.castle_rights(c) == board.castle_rights(c));
+                    let same = keys.after(&board, mv) == after.hash();
+                    assert!(same || !rights || after.en_passant().is_some() || board.en_passant().is_some());
+                    (right, all) = (right + same as u32, all + 1);
+                }
+                board.play_unchecked(moves[(turn * 7919 + start * 131 + 13) % moves.len()]);
+            }
+        }
+        assert!(right * 100 > all * 90, "{right} of {all}");
     }
 }
