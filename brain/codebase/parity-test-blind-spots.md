@@ -11,6 +11,10 @@ planted on purpose that the parity tests missed at first:
   (#64).
 - **Mate distances left unadjusted in the Rust transposition table.** No position
   tested read a mate back from the table (#58).
+- **Any mistake in castling, en passant or promotion**, in the Python search's own
+  check against an unpruned reference. The position had all three, but its best move was
+  a quiet one, so the value never changed: 0 of 10 mistakes were caught. A move is only
+  tested where it is the best one (#41).
 
 **So, after porting or changing a search or evaluation:**
 
