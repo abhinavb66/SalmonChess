@@ -38,10 +38,9 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - SalmonNNUE: 2534 ± 28 (720 games)
 - DeepSalmon: 3270 ± 45 (200 games on one 4-core machine, not CI, with Stockfish
   3100 and 3190 as extra opponents, one fit over all games). It won 114 and drew 6 of
-  120 games against the three engines above. **CI can't rate it**: it scores 99%
-  against CI's three levels, so a CI run shows only whether it broke. Measure a change
-  against the previous version, or against Stockfish 3100 and 3190 (the highest
-  UCI_Elo there is).
+  120 games against the three engines above. **CI can't rate it**: it scores 99% against CI's three levels,
+  so a CI run shows only whether it broke. Measure a change against the previous
+  version, or against Stockfish 3100 and 3190 (the highest UCI_Elo there is).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 
@@ -383,10 +382,6 @@ Deferred follow-ups, roughly by impact per effort:
 - Tried and dropped: reading mate/stalemate off the move list instead of calling
   `status()`, which takes ~5% of the time of generating the moves.
 
-### DeepSalmon
-- **Another training round**, on positions from searches with the current net. More of
-  them has helped every time, by less each time (+162, then +39 Elo).
-
 ### New engines
 - **A drawing engine that out-draws Drawfish** (#31) — an engine tuned to
   steer games toward draws (for example, a contempt that rewards draws,
@@ -395,10 +390,6 @@ Deferred follow-ups, roughly by impact per effort:
   `docs/superpowers/specs/2026-12-27-drawing-engine-proposal.md`.
 
 ### Tooling
-- **A match runner in the repository**: two versions of `rust/src/` built into one
-  program that plays them against each other and stops once the result is clear. Every
-  DeepSalmon rule was judged by one, about 1000 fast games in 6 minutes, but it was never
-  committed. Task 1 in `docs/superpowers/plans/2026-12-30-deepsalmon.md` describes it.
 - **A verify skill** (`disable-model-invocation: true`, so it runs only when asked)
   that drives the engines as a user would, over UCI and in the web UI, never through
   search internals. Start with a `doctor` step: is the Rust build fresh, does each
@@ -408,7 +399,6 @@ Deferred follow-ups, roughly by impact per effort:
   `references/features/`, and isolate parallel runs from the main checkout's build.
 
 ### CI
-- **Stockfish 3100 and 3190 for DeepSalmon**, so that CI can rate it.
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
   the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to

@@ -18,19 +18,18 @@ Also:
 
   Passed pawns and mobility were worth about 15 to 20 Elo each, too little for 400 games to
   show. Those matches used 2000 Rust games at 25 ms a move (#64).
-  On 4 cores, 1000 games at 12 ms a move take about 6 minutes.
-- **A match that stops as soon as it is decided overstates the gain.** In simulation, a
-  true +40 is reported as about +50 (#67).
-- **Very fast games can mislead.** All of DeepSalmon's search numbers, tuned at 10 ms,
-  gave +10 Elo at 15 ms and -10 at 60 ms. Null move gained nothing at 10 ms in a bare
-  search, yet removing it from the finished engine costs 23. Repeat at a slower speed
-  whatever depends on depth or on the clock (#67).
-- **Rate an engine against levels near its own.** DeepSalmon scored 119 of 120 against
-  CI's levels, which says 3272 ± 291. `gauntlet.py` also counts a 100% score as 99%, so
-  it rates an engine far above a level too low (#67).
-- **Check a new match runner with two identical builds first.** The score should be
-  within its range of 50% (#67).
-- **Measure Python as well as Rust.** The same two terms gained in Rust, but cost
+- **Play on the clock, not at a fixed depth.** Aspiration windows gave DeepSalmon +24 at
+  depth 7 but +119 at 15 ms a move, because they help most when time cuts a search
+  short (#67).
+- **Too fast is misleading too.** At 10 ms a move, null move showed nothing: searches
+  were too shallow for it (#67).
+- **A match stopped early overstates the gain.** By simulation, a true +40 is reported
+  as about +50. Stopping early is fine for a yes or no, not for the size (#67).
+- **Test a new match runner on two identical versions first.** The result should be about
+  zero.
+- **`gauntlet.py` underrates an engine that wins nearly every game,** because it counts a
+  100% score as 99%. Use stronger opponents.
+- **Measure Python as well as Rust.** Passed pawns and mobility gained in Rust, but cost
   Python 41% of its speed and 73 Elo until lazy evaluation fixed it (#64).
 - **Check that Rust is really playing.** Without the extension, or with a build from
   before the searches could report, the engines play the much weaker Python. Only the
