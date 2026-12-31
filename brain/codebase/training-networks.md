@@ -18,6 +18,11 @@ has the steps, and `CLAUDE.md` says why the error on positions from games mislea
 - **Blending in the hand-written evaluation only helps a net that doesn't suit the
   search.** Averaging gained 67 Elo with SalmonNNUE's net. With DeepSalmon's own net, a
   1/8 share gave -4, unclear.
+- **Even for blending, train the net on its own.** One trained to correct the
+  hand-written evaluation inside the average lost by 253 Elo to one trained normally.
+  Both had seen only people's games.
+- **The positions aren't in the repository.** Four cores make about 4,000 a second from
+  searches, so 43M take three hours.
 
 **Untested, but the first thing to try for #25 and #28:** SalmonNNUE's training
 positions come from Stockfish games and random moves, none from the searches that use

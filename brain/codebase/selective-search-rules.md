@@ -9,6 +9,9 @@ From about 35 matches while building DeepSalmon. Every result is in
 - **Rules depend on each other, so retest.** Null move did nothing as the first rule
   (-1) and little once others were in (+8, unclear). Taking it out at the end cost 23 Elo.
   To check a rule kept on an unclear result, match the finished engine without it.
+- **Two rules are still unproven:** the capture shortcut (probcut) and the correction by
+  the last two moves. Together they gave +6 with the current net, unclear after 1200
+  games. Try removing these first.
 - **Winning the match isn't enough: check the size of the tree.** Searching promising
   moves one ply deeper won its match (+16), but the depth could then stop falling along
   a line. From 2 of 30 random positions a search took over 20 times as long as from any
