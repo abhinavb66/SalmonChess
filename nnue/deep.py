@@ -26,7 +26,7 @@ MAX_PLY = 200
 HISTORY_LIMIT = 16_384
 CORRECTIONS = 1 << 14
 LOWER, UPPER, EXACT = range(3)
-FIRST, NOISY, KILLER, LOSING = 1 << 30, 1 << 28, 1 << 27, -(1 << 28)
+FIRST, NOISY, KILLER, LOSING = 1 << 22, 1 << 21, 1 << 20, -(1 << 21)
 
 nodes = 0                       #positions visited by the last search (bench parity)
 
