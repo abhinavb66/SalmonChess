@@ -210,6 +210,20 @@ def test_deep_lines():
         from_uci(cc.Board.from_fen(fen), move)
 
 
+#The tree must not explode, however erratic the evaluation: if a rule lets the depth
+#stop falling along a line, a search can take a thousand times as long.
+def test_tree_stays_small():
+    if not rs:
+        return _skip()
+    net = valuenet.make_random_net()
+    half = net.outputs.shape[1] // 2
+    for noise in (slice(64, half), slice(half + 64, None)):     #all but the piece values
+        net.outputs[:, noise] *= 4
+    for fen in _random_fens(30, seed=2):
+        nodes = _engine(net=net).search(fen, [], 7, 2.0)[2]
+        assert nodes < 100_000, f"{nodes} nodes: {fen}"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

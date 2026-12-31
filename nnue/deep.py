@@ -138,6 +138,7 @@ class Engine:
         self.quiet = Scores()           #(side, from, to)
         self.follow = Scores()          #(plies ago, its piece, its to, piece, to)
         self.correction = Scores()      #(side, which key, key)
+        self.line_correction = Scores() #the last two moves: (piece, to, piece, to)
 
 
 def _mix(bits):
@@ -295,14 +296,21 @@ class _Search:
         here = self.line[ply]
         return max(-EVAL_LIMIT, min(EVAL_LIMIT, self.evaluator.eval(here.state, here.board)))
 
+    #What the last two moves moved, and where to, as a key of `line_correction`
+    def last_two(self, ply):
+        last, before = self.line[ply].moved, self.line[ply - 1].moved if ply else None
+        return last + before if last and before else None
+
     #The evaluation as the search uses it: moved by what searches of similar
-    #positions found
+    #positions, or after the same two moves, found
     def adjusted(self, ply, raw):
         if not self.engine.selective:
             return raw
         board, table = self.line[ply].board, self.engine.correction
         side = _side(board)
         errors = sum(table[side, i, key] for i, key in enumerate(_correction_keys(board)))
+        if moves := self.last_two(ply):
+            errors += self.engine.line_correction[moves]
         return max(-EVAL_LIMIT, min(EVAL_LIMIT, raw + _div(errors, 192)))
 
     def learn_correction(self, ply, depth, error):
@@ -310,6 +318,8 @@ class _Search:
         bonus = max(-4096, min(4096, error * depth * 4))
         for i, key in enumerate(_correction_keys(board)):
             self.engine.correction.nudge((_side(board), i, key), bonus)
+        if moves := self.last_two(ply):
+            self.engine.line_correction.nudge(moves, bonus)
 
     def play(self, ply, move):
         here, after = self.line[ply], self.line[ply + 1]
@@ -495,6 +505,27 @@ class _Search:
                 self.path.pop()
                 if score >= beta:
                     return beta if score >= MATE_THRESHOLD else score
+            #A capture that wins well more than needed in a shallower search will win
+            #enough in a full one, unless the table already says otherwise.
+            target = beta + 180
+            doubted = hit and hit.depth >= depth - 3 and table_value < target
+            if depth >= 5 and target < MATE_THRESHOLD and not doubted:
+                self.path.append(key)
+                for move, order in self.moves(ply, first, True):
+                    if order < 0:
+                        break           #only losing captures are left
+                    if not see_ge(board, move, target - eval):
+                        continue
+                    self.play(ply, move)
+                    score = -self.quiescence(ply + 1, -target, -target + 1)
+                    if score >= target:
+                        score = -self.negamax(ply + 1, depth - 4, -target, -target + 1, not cut)
+                    if score >= target:
+                        self.path.pop()
+                        engine.table.store(key, depth - 3, _table_score(score, ply), raw,
+                                           _pack(move), LOWER)
+                        return score if score >= MATE_THRESHOLD else score - 180
+                self.path.pop()
 
         #Is the table's move the only good one? Then look at it more deeply.
         extension = 0
@@ -547,10 +578,12 @@ class _Search:
                     reduction -= 1024 * (len(self.line[ply + 1].board.checkers()) > 0)
                     shallow = max(min(1, deeper), min(deeper, deeper - _div(reduction, 1024)))
                 #Later moves only have to be shown to be worse, which a null window does
-                #cheaply; one that isn't gets its full depth, then the full window.
+                #cheaply; one that isn't gets its full depth (one less if it is barely better
+                #than the best so far), then the full window.
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, True)
                 if score > alpha and shallow < deeper:
-                    score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, not cut)
+                    again = deeper - (score < best + 8)
+                    score = -self.negamax(ply + 1, again, -alpha - 1, -alpha, not cut)
             if len(tried) == 1 or (score > alpha and pv):
                 score = -self.negamax(ply + 1, deeper, -beta, -alpha, not pv and not cut)
             if score > best:

@@ -101,9 +101,15 @@ class ValueNet:
             return cls(z["inputs"], z["bias"], z["outputs"], z["output_bias"])
 
 
-#Small random net with a fixed seed, for tests and as a fallback without a trained one
+#Random net with a fixed seed, for tests and as a fallback without a trained one. It
+#knows about what the pieces are worth, or searches would look nothing like real ones.
 def make_random_net(seed=0):
     rng = np.random.default_rng(seed)
-    return ValueNet(rng.integers(-40, 41, (INPUTS, HIDDEN)), rng.integers(-40, 41, HIDDEN),
-                    rng.integers(-60, 61, (OUTPUTS, 2 * HIDDEN)),
-                    rng.integers(-UNIT // 8, UNIT // 8, OUTPUTS))
+    net = ValueNet(rng.integers(-40, 41, (INPUTS, HIDDEN)), rng.integers(-40, 41, HIDDEN),
+                   rng.integers(-60, 61, (OUTPUTS, 2 * HIDDEN)),
+                   rng.integers(-UNIT // 8, UNIT // 8, OUTPUTS))
+    #One side's square minus the other's, (128 + m)^2 - (128 - m)^2, is linear in m.
+    worth = np.repeat([3, 9, 10, 15, 27, 0], 64)[:, None]
+    net.inputs[:384, :64], net.inputs[384:, :64], net.bias[:64] = worth, -worth, 128
+    net.outputs[:, :64], net.outputs[:, HIDDEN:HIDDEN + 64] = 85, -85
+    return net

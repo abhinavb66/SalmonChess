@@ -98,7 +98,7 @@ def test_same_search():
     if not rust_deep.AVAILABLE:
         return _skip()
     #deep enough for every rule, where the Python search can afford it
-    for (fen, _), depth in zip(POSITIONS, (5, 4, 4, 7, 7, 9, 6, 4, 9)):
+    for (fen, _), depth in zip(POSITIONS, (5, 7, 6, 9, 8, 8, 6, 4, 9)):
         python, rust = _pair()
         assert python(fen, depth) == rust(fen, depth), fen
 

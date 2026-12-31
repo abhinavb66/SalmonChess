@@ -158,6 +158,7 @@ struct Memory {
     quiet: [[[i16; 64]; 64]; 2],        //[side][from][to]
     follow: [[[PieceTo; 64]; 6]; 2],    //[one or two plies ago][its piece][its to]
     correction: [[[i16; CORRECTIONS]; 3]; 2],
+    line_correction: [[PieceTo; 64]; 6],    //by the last two moves
 }
 
 fn mix(bits: u64) -> u64 {
@@ -274,6 +275,7 @@ impl Engine {
                 quiet: [[[0; 64]; 64]; 2],
                 follow: [[[[[0; 64]; 6]; 64]; 6]; 2],
                 correction: [[[0; CORRECTIONS]; 3]; 2],
+                line_correction: [[[[0; 64]; 6]; 64]; 6],
             }),
             reductions,
             selective,
@@ -450,8 +452,15 @@ impl<'a, E: Evaluator> Search<'a, E> {
         score.clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
+    //What the last two moves moved, and where to, as an index of `line_correction`.
+    fn last_two(&self, ply: usize) -> Option<[usize; 4]> {
+        let (piece, to) = self.line[ply].moved?;
+        let (before, before_to) = self.line[ply.checked_sub(1)?].moved?;
+        Some([piece as usize, to as usize, before as usize, before_to as usize])
+    }
+
     //The evaluation as the search uses it: moved by what searches of similar
-    //positions found.
+    //positions, or after the same two moves, found.
     fn adjusted(&self, ply: usize, raw: i32) -> i32 {
         if !self.engine.selective {
             return raw;
@@ -459,7 +468,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let board = &self.line[ply].board;
         let table = &self.engine.memory.correction[board.side_to_move() as usize];
         let keys = correction_keys(board);
-        let errors: i32 = (0..3).map(|i| table[i][keys[i]] as i32).sum();
+        let mut errors: i32 = (0..3).map(|i| table[i][keys[i]] as i32).sum();
+        if let Some([a, b, c, d]) = self.last_two(ply) {
+            errors += self.engine.memory.line_correction[a][b][c][d] as i32;
+        }
         (raw + errors / 192).clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
@@ -470,6 +482,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let table = &mut self.engine.memory.correction[board.side_to_move() as usize];
         for i in 0..3 {
             nudge(&mut table[i][keys[i]], bonus);
+        }
+        if let Some([a, b, c, d]) = self.last_two(ply) {
+            nudge(&mut self.engine.memory.line_correction[a][b][c][d], bonus);
         }
     }
 
@@ -783,6 +798,37 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     return if score >= MATE_THRESHOLD { beta } else { score };
                 }
             }
+            //A capture that wins well more than needed in a shallower search will win
+            //enough in a full one, unless the table already says otherwise.
+            let target = beta + 180;
+            let doubted = hit.is_some_and(|e| e.depth as i32 >= depth - 3 && table_value < target);
+            if depth >= 5 && target < MATE_THRESHOLD && !doubted {
+                self.start_moves(ply, first);
+                self.path.push(key);
+                while let Some((mv, order)) = self.next_move(ply, true, true) {
+                    if order < 0 {
+                        break;          //only losing captures are left
+                    }
+                    if !see_ge(&self.line[ply].board, mv, target - eval) {
+                        continue;
+                    }
+                    self.play(ply, mv);
+                    let mut score = -self.quiescence(ply + 1, -target, -target + 1);
+                    if score >= target {
+                        score = -self.negamax(ply + 1, depth - 4, -target, -target + 1, !cut);
+                    }
+                    if self.stopped || score >= target {
+                        self.path.pop();
+                        if self.stopped {
+                            return 0;
+                        }
+                        let value = table_score(score, ply);
+                        self.engine.table.store(key, depth - 3, value, raw, pack(mv), Bound::Lower);
+                        return if score >= MATE_THRESHOLD { score } else { score - 180 };
+                    }
+                }
+                self.path.pop();
+            }
         }
 
         //Is the table's move the only good one? Then look at it more deeply.
@@ -860,10 +906,12 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     shallow = (deeper - reduction / 1024).clamp(1.min(deeper), deeper);
                 }
                 //Later moves only have to be shown to be worse, which a null window does
-                //cheaply; one that isn't gets its full depth, then the full window.
+                //cheaply; one that isn't gets its full depth (one less if it is barely better
+                //than the best so far), then the full window.
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, true);
                 if score > alpha && shallow < deeper {
-                    score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, !cut);
+                    let again = deeper - (score < best + 8) as i32;
+                    score = -self.negamax(ply + 1, again, -alpha - 1, -alpha, !cut);
                 }
             }
             if tried == 1 || (score > alpha && pv) {
