@@ -287,7 +287,9 @@ def main():
         lambda: [Engine(os.path.join(tree, a.engine), env) for tree, env in versions],
         lambda i: opening(a.seed * 1_000_003 + i, rust),
         a.ms, max(1, a.games // 2), None if a.all else a.bounds, a.workers)
-    print(f"\n{a.engine}, {a.new} against {a.old}, {a.ms} ms a move")
+    names = [("working tree" if ref == "." else ref) + (f" with {net}" if net else "")
+             for ref, net in ((a.new, a.new_net), (a.old, a.old_net))]
+    print(f"\n{a.engine}, {names[0]} against {names[1]}, {a.ms} ms a move")
     print(tally)
     print(f"mean depth {new:.1f} against {old:.1f}")
     print(f"verdict: {tally.verdict(*a.bounds) or 'unclear'}")
