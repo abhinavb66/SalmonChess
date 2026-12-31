@@ -34,6 +34,7 @@ mod valuenet;
 mod binpack;
 mod data;
 mod games;
+mod kernels;
 mod search;
 mod train;
 mod weights;

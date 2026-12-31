@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Training data and trainer for DeepSalmon's network"
 
+[features]
+default = ["train"]
+train = []
+
 [dependencies]
 arrow-array = "56"
 cozy-chess = "0.3.4"
