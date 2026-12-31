@@ -8,7 +8,6 @@ use crate::data::{Position, Positions, Rng, CERTAIN, MEN, UNKNOWN};
 use crate::valuenet::{HIDDEN, INPUTS, OUTPUTS};
 use crate::weights;
 
-const BATCH: usize = 16_384;
 const HELD_OUT: usize = 1 << 17;        //of each source's end, for measuring the error
 const LARGEST: f32 = 1.98;              //what the integer version can hold
 const LAST_RATE: f32 = 2e-5;
@@ -28,13 +27,14 @@ pub struct Options<'a> {
     millions: f64,              //training samples; positions are used repeatedly
     result: f32,                //weight of the game's result in the target
     rate: f32,
+    batch: usize,
     start: Option<&'a str>,     //weights to go on from
 }
 
 impl<'a> Options<'a> {
     pub fn parse(args: &[&'a str]) -> Options<'a> {
         let mut options =
-            Options { from: Vec::new(), millions: 600.0, result: 0.0, rate: 1e-3, start: None };
+            Options { from: Vec::new(), millions: 600.0, result: 0.0, rate: 4e-3, batch: 4096, start: None };
         for pair in args.chunks(2) {
             match *pair {
                 ["--from", source] => {
@@ -44,6 +44,7 @@ impl<'a> Options<'a> {
                 ["--millions", n] => options.millions = n.parse().expect("--millions"),
                 ["--result", x] => options.result = x.parse().expect("--result"),
                 ["--rate", x] => options.rate = x.parse().expect("--rate"),
+                ["--batch", n] => options.batch = n.parse().expect("--batch"),
                 ["--start", path] => options.start = Some(path),
                 _ => panic!("unknown option {pair:?}"),
             }
@@ -223,13 +224,13 @@ pub fn train(out: &str, options: &Options) {
     let threads = thread::available_parallelism().unwrap().get();
     let shares: f64 = options.from.iter().map(|(_, share)| share).sum();
     let mut sources: Vec<Source> = options.from.iter()
-        .map(|&(dir, share)| Source::open(dir, (BATCH as f64 * share / shares) as usize))
+        .map(|&(dir, share)| Source::open(dir, (options.batch as f64 * share / shares) as usize))
         .collect();
 
     let mut p = options.start.map_or_else(initial, weights::read_floats);
     let (mut mean, mut square) = (vec![0f32; PARAMETERS], vec![0f32; PARAMETERS]);
     let mut gradients = vec![vec![0f32; PARAMETERS]; threads];
-    let steps = (options.millions * 1e6 / BATCH as f64) as usize;
+    let steps = (options.millions * 1e6 / options.batch as f64) as usize;
     let (start, result) = (Instant::now(), options.result);
     for step in 1..=steps {
         let batches: Vec<_> = sources.iter_mut().map(|s| s.next()).collect();
@@ -263,7 +264,7 @@ pub fn train(out: &str, options: &Options) {
                         add(&mut total, &gradient[i * size..][..p.len()]);
                     }
                     for (((p, m), v), g) in p.iter_mut().zip(mean).zip(square).zip(total) {
-                        let g = g / BATCH as f32;
+                        let g = g / options.batch as f32;
                         *m = 0.9 * *m + 0.1 * g;
                         *v = 0.999 * *v + 0.001 * g * g;
                         let change = rate * *m * unbias[0] / ((*v * unbias[1]).sqrt() + 1e-8);

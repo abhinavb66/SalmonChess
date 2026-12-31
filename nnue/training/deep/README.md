@@ -47,6 +47,9 @@ cd ../../.. && python3 -m nnue.training.deep_weights data/new.bin nets/deep_salm
 SALMON_DEEP_NET=nets/deep_salmon_dev.npz python3 DeepSalmon.py
 ```
 
+The defaults for `--batch` (4096) and `--rate` (0.004) matter: after 20M samples they
+gave an error of 0.0107 on searches, against 0.0183 for batches of 16,384 at 0.001.
+
 Each output folder must be new. `--result 0.2` makes the game's result a fifth of the
 target, where it is known. `compare` measures networks on a folder: their errors, and how
 large their evaluations are. The search's margins assume the size they have now (`SCALE`

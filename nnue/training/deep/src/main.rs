@@ -6,7 +6,7 @@
 //                                                    for label/ to score
 //  deep-train binpack <out dir> <one in> <millions>  Stockfish's published positions, on stdin
 //  deep-train train <weights out> --from <dir>[:share]... [--millions 600] [--result 0]
-//      [--rate 0.001] [--start <weights>]
+//      [--rate 0.004] [--batch 4096] [--start <weights>]
 //  deep-train compare <dir> <weights>...             their errors and average size
 
 //The searches and the inference are the engine's own.
