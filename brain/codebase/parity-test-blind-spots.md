@@ -14,6 +14,10 @@ parity tests missed at first, mostly mistakes planted on purpose:
 - **Rules that never ran.** DeepSalmon's tests use a random network, whose scores had
   nothing to do with material, so some rules that need a large margin weren't reached.
   `make_random_net` in `nnue/valuenet.py` now knows what pieces are worth (#67).
+- **Any mistake in castling, en passant or promotion**, in the Python search's own
+  check against an unpruned reference. The position had all three, but its best move was
+  a quiet one, so the value never changed: 0 of 10 mistakes were caught. A move is only
+  tested where it is the best one (#41).
 
 **So, after porting or changing a search or evaluation:**
 

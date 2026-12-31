@@ -6,6 +6,7 @@ import copy
 import math
 import time
 
+import chess
 import cozy_chess as cc
 
 import minimax
@@ -76,17 +77,14 @@ def _ab(board, depth, **kw):
 
 #Guard 1: alpha-beta + incremental accumulator must equal a full-recompute minimax
 #(1 cp tolerance: incremental and full recompute round float32 differently).
-#Depth is capped at 2 at the start and 1 at the special-move position (depth 2 takes
-#~12 s: the unpruned reference quiescence explodes on its many captures/promotions).
-#The queen-heavy Italian position is left out entirely: even depth 1 takes minutes
-#in the unpruned reference (it is still used by the delta-pruning node-count test).
+#The queen-heavy Italian position is left out: even depth 1 takes minutes in the
+#unpruned reference (it is still used by the delta-pruning node-count test).
 def test_alpha_beta_equals_reference():
     cases = [
         (cc.Board(), 2),
         (cc.Board.from_fen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"), 3),
         (cc.Board.from_fen("4k3/8/4p3/3Q4/8/8/8/4K3 w - - 0 1"), 3),
         (cc.Board.from_fen("3rk3/8/8/8/8/5P2/8/3RKN2 w - - 0 1"), 3),
-        (cc.Board.from_fen("r3k2r/8/8/3pP3/8/8/1p6/R3K2R w KQkq d6 0 1"), 1),  #castling, ep, promotion
     ]
     for board, cap in cases:
         for depth in range(1, cap + 1):
@@ -98,6 +96,34 @@ def test_alpha_beta_equals_reference():
                 alphabeta.reset()
                 on = _with_policy(lambda: _ab(board, depth, delta=False, use_tt=False))
                 assert abs(on - ref) <= 1, f"policy, depth {depth} {board.fen()}: {on} != reference {ref}"
+
+
+#Guard 1b: the same for castling, en passant and promotion. A mishandled move only
+#changes the value if it is the best move, so each position is one where it is, by
+#more than 10 cp with this net (asserted). Each is also searched with colors swapped.
+def test_special_moves_equal_reference():
+    cases = [
+        ("8/8/8/8/8/8/r7/k3K2R w K - 0 1", "e1g1"),
+        ("8/8/8/8/8/8/7r/R3K2k w Q - 0 1", "e1c1"),
+        ("8/4k3/8/3pP3/2r5/8/8/5K2 w - d6 0 1", "e5d6"),
+        ("7k/1P6/8/8/8/8/5p1K/8 w - - 0 1", "b7b8"),            #any piece; Black promotes too
+    ]
+    flip = str.maketrans("12345678", "87654321")
+    cases += [(chess.Board(fen).mirror().fen(), move.translate(flip)) for fen, move in cases]
+    for fen, special in cases:
+        board = cc.Board.from_fen(fen)
+        for depth in range(1, 4):
+            best = other = -INF
+            for m in board.generate_moves():
+                c = copy.copy(board)
+                c.play(m)
+                value = -_plain_negamax(c, depth - 1, 1)
+                best = max(best, value)
+                if not to_uci(board, m).startswith(special):
+                    other = max(other, value)
+            assert best - other > 10, f"depth {depth} {fen}: {special} doesn't decide the value"
+            ab = _ab(board, depth, delta=False, use_tt=False)
+            assert abs(ab - best) <= 1, f"depth {depth} {fen}: alpha-beta {ab} != reference {best}"
 
 
 #Guard 2: quiescence's own alpha-beta pruning must not change its value.
