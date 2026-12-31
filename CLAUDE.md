@@ -38,9 +38,10 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - SalmonNNUE: 2534 ± 28 (720 games)
 - DeepSalmon: 3270 ± 45 (200 games on one 4-core machine, not CI, with Stockfish
   3100 and 3190 as extra opponents, one fit over all games). It won 114 and drew 6 of
-  120 games against the three engines above. **CI can't rate it**: it scores 99% against CI's three levels,
-  so a CI run shows only whether it broke. Measure a change against the previous
-  version, or against Stockfish 3100 and 3190 (the highest UCI_Elo there is).
+  120 games against the three engines above. **CI can't rate it**: it scores 99%
+  against CI's three levels, so a CI run shows only whether it broke. Measure a change
+  against the previous version (`tools/match.py`), or against Stockfish 3100 and 3190
+  (the highest UCI_Elo there is).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 
@@ -250,6 +251,7 @@ python3 test_rust_minimax.py    # Rust<->Python parity: Salmon (skips if not bui
 python3 test_deep.py            # DeepSalmon: exact without pruning, mates, draws (skips if not built)
 python3 test_rust_deep.py       # Rust<->Python parity: DeepSalmon (skips if not built)
 python3 test_gauntlet.py        # gauntlet: rating, PGNs, openings, resume, workers
+python3 test_match.py           # tools/match.py: verdicts, game endings, openings, a real engine
 python3 test_ci_matrix.py       # CI: changed paths -> engines + job matrix
 python3 test_ci_bench.py        # CI: benchmark positions + signature
 python3 test_ci_report.py       # CI: PR report rendering + pass/fail
@@ -257,6 +259,11 @@ python3 test_ci_workflow.py     # CI: step shell vs stub tools (needs bash, jq)
 python3 test_ui_server.py       # web UI server (fake UCI client, no engines)
 python3 test_brain.py           # brain/: index up to date, links resolve, the index hook
 ```
+
+Is a change stronger? `python3 tools/match.py` builds the working tree and `main` (or any
+commit) and plays them against each other in fast games until the result is clear. It
+works for every engine (`--engine`) and for a new net alone (`--new-net`). Confirm what
+it finds at a slower speed (`--ms`).
 
 Benchmarks: `bench_speed.py` (the Python Salmon's nps), `bench_mcts.py` (MCTS sims/s,
 Python vs Rust when built).
@@ -382,6 +389,10 @@ Deferred follow-ups, roughly by impact per effort:
 - Tried and dropped: reading mate/stalemate off the move list instead of calling
   `status()`, which takes ~5% of the time of generating the moves.
 
+### DeepSalmon
+- **Another training round**, on positions from searches with the current net. More of
+  them has helped every time, by less each time (+162, then +39 Elo).
+
 ### New engines
 - **A drawing engine that out-draws Drawfish** (#31) — an engine tuned to
   steer games toward draws (for example, a contempt that rewards draws,
@@ -399,6 +410,7 @@ Deferred follow-ups, roughly by impact per effort:
   `references/features/`, and isolate parallel runs from the main checkout's build.
 
 ### CI
+- **Stockfish 3100 and 3190 for DeepSalmon**, so that CI can rate it.
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
   the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to

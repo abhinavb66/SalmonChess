@@ -1,5 +1,6 @@
 # Brain
 
+- [[codebase/adding-an-engine]]
 - [[codebase/driving-engines-as-processes]]
 - [[codebase/fitting-evaluation-weights]]
 - [[codebase/measuring-strength]]
