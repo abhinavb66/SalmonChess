@@ -13,7 +13,7 @@
 import cozy_chess as cc
 import numpy as np
 
-ZONES = 1
+ZONES = 8
 #Zones of the king by rank from its own side, and file from e to h
 _ZONE_OF = [[0, 1, 2, 3], [4, 4, 5, 5], [6] * 4, [6] * 4] + [[7] * 4] * 4
 INPUTS = 768 * ZONES
@@ -46,7 +46,7 @@ def _flip(board, view):
 def _seen(board, view):
     flip = _flip(board, view)
     king = int(board.king(view)) ^ flip
-    return flip, _ZONE_OF[king // 8][king % 8 - 4] if ZONES > 1 else 0
+    return flip, _ZONE_OF[king // 8][king % 8 - 4]
 
 
 #A move's pieces as (color, piece, square): those that arrive and those that leave

@@ -154,6 +154,21 @@ fn rows(p: &Position, own: &mut [u32; MEN], other: &mut [u32; MEN]) -> usize {
 //the inputs, and the positions with the same output for the layer after them.
 const GROUP: usize = 256;
 
+//One thread's part of the gradient, and which inputs' rows of it aren't all 0: with king
+//zones, a batch needs only some of them.
+struct Gradient {
+    sum: Floats,
+    used: Vec<bool>,            //[INPUTS + 1]; the bias always is
+}
+
+impl Gradient {
+    fn new() -> Gradient {
+        let mut used = vec![false; INPUTS + 1];
+        used[INPUTS] = true;
+        Gradient { sum: zeros(PARAMETERS), used }
+    }
+}
+
 //The working memory of a pass.
 struct Work {
     sums: Floats,             //[STRIPS, 2 * GROUP, STRIP], and on the way back their slopes
@@ -261,7 +276,7 @@ fn layers(
 
 //The summed squared error in expected results. Adds up its gradient if asked to. Both
 //have the inputs in strips.
-fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<&mut [f32]>) -> f64 {
+fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<&mut Gradient>) -> f64 {
     let mut work = Work {
         sums: zeros(GROUP * 2 * SUMS),
         pairs: zeros(4 * SUMS),
@@ -305,7 +320,8 @@ fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<
                 }
             }
             for group in order[first..total].chunks(4) {
-                error += layers(p, &positions, group, output, result, &mut work, gradient.as_deref_mut());
+                let g = gradient.as_deref_mut().map(|g| &mut g.sum[..]);
+                error += layers(p, &positions, group, output, result, &mut work, g);
             }
         }
         assert_eq!(total, positions.len(), "a position has more than 32 men or fewer than 2");
@@ -318,6 +334,7 @@ fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<
             rows[side][..counts[side / 2]].iter().for_each(|&row| starts[row as usize + 1] += 1);
         }
         for row in 0..INPUTS {
+            g.used[row] |= starts[row + 1] > 0;
             starts[row + 1] += starts[row];
         }
         for side in 0..sides {
@@ -327,7 +344,7 @@ fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<
             }
         }
         let all: [u32; 2 * GROUP] = std::array::from_fn(|side| side as u32);
-        for (g, slopes) in g[..W1].chunks_exact_mut((INPUTS + 1) * STRIP)
+        for (g, slopes) in g.sum[..W1].chunks_exact_mut((INPUTS + 1) * STRIP)
             .zip(sums.chunks_exact(2 * GROUP * STRIP))
         {
             let mut first = 0;
@@ -433,7 +450,7 @@ pub fn train(out: &str, options: &Options) {
 
     let mut p = to_strips(&options.start.map_or_else(initial, read));
     let (mut mean, mut square) = (zeros(PARAMETERS), zeros(PARAMETERS));
-    let mut gradients: Vec<_> = (0..threads).map(|_| zeros(PARAMETERS)).collect();
+    let mut gradients: Vec<_> = (0..threads).map(|_| Gradient::new()).collect();
     let steps = (options.millions * 1e6 / options.batch as f64) as usize;
     let (start, result) = (Instant::now(), options.result);
     for step in 1..=steps {
@@ -442,7 +459,6 @@ pub fn train(out: &str, options: &Options) {
             for (i, gradient) in gradients.iter_mut().enumerate() {
                 let (p, batches) = (&p, &batches);
                 s.spawn(move || {
-                    gradient.fill(0.0);
                     let parts: Vec<_> = batches.iter()
                         .map(|batch| &batch[batch.len() * i / threads..batch.len() * (i + 1) / threads])
                         .collect();
@@ -456,21 +472,30 @@ pub fn train(out: &str, options: &Options) {
         let fall = 0.5 * (1.0 + (std::f32::consts::PI * done).cos());
         let rate = (LAST_RATE + (options.rate - LAST_RATE) * fall) * (step as f32 / 500.0).min(1.0);
         let unbias = [0.9f32, 0.999].map(|decay| 1.0 / (1.0 - decay.powi(step as i32)));
-        const PIECE: usize = 4096;
+        const PIECE: usize = 16 * STRIP;            //fits the cache
         let share = PARAMETERS.div_ceil(PIECE).div_ceil(threads) * PIECE;
+        let (mut sums, used): (Vec<_>, Vec<_>) =
+            gradients.iter_mut().map(|g| (g.sum.chunks_mut(share), &g.used)).unzip();
         thread::scope(|s| {
             let parts = p.chunks_mut(share).zip(mean.chunks_mut(share)).zip(square.chunks_mut(share));
             for (i, ((p, mean), square)) in parts.enumerate() {
-                let gradients = &gradients;
+                let mut sums: Vec<&mut [f32]> = sums.iter_mut().map(|part| part.next().unwrap()).collect();
+                let used = &used;
                 s.spawn(move || {
-                    //in pieces that fit the cache
                     let pieces = p.chunks_mut(PIECE).zip(mean.chunks_mut(PIECE)).zip(square.chunks_mut(PIECE));
                     for (j, ((p, mean), square)) in pieces.enumerate() {
                         let at = i * share + j * PIECE;
                         let mut total = [0f32; PIECE];
                         let total = &mut total[..p.len()];
-                        for gradient in gradients {
-                            sum_up(total, &gradient[at..][..p.len()]);
+                        for (k, total) in total.chunks_mut(STRIP).enumerate() {
+                            let row = (at / STRIP + k) % (INPUTS + 1);
+                            for (sum, used) in sums.iter_mut().zip(used) {
+                                if at + k * STRIP >= W1 || used[row] {
+                                    let sum = &mut sum[j * PIECE + k * STRIP..][..total.len()];
+                                    sum_up(total, sum);
+                                    sum.fill(0.0);
+                                }
+                            }
                         }
                         for (((p, m), v), g) in p.iter_mut().zip(mean).zip(square).zip(total) {
                             let g = *g / options.batch as f32;
@@ -485,6 +510,7 @@ pub fn train(out: &str, options: &Options) {
                 });
             }
         });
+        gradients.iter_mut().for_each(|g| g.used[..INPUTS].fill(false));
 
         if step % (steps / 20).max(1) == 0 || step == steps {
             print!("{:3.0}%  {:.0}s  error", 100.0 * done, start.elapsed().as_secs_f64());
@@ -543,8 +569,9 @@ mod tests {
         let mut p = to_strips(&initial());
         let positions: Vec<_> =
             FENS.iter().map(|f| Position::from_board(&f.parse().unwrap(), 9000, -1)).collect();
-        let mut g = zeros(PARAMETERS);
+        let mut g = Gradient::new();
         pass(&p, &[&positions], 0.3, Some(&mut g));
+        let g = g.sum;
         let mut rng = Rng(3);
         for (range, step) in LAYOUT.iter().scan(0, |from, &to| {
             let range = *from..to;

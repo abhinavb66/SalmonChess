@@ -18,7 +18,7 @@ use cozy_chess::{BitBoard, Board, Color, Move, Piece, Square};
 use crate::ab::Evaluator;
 use crate::uci;
 
-pub const ZONES: usize = 1;
+pub const ZONES: usize = 8;
 //Zones of the king by rank from its own side, and file from e to h.
 const ZONE_OF: [[usize; 4]; 8] = [
     [0, 1, 2, 3], [4, 4, 5, 5], [6; 4], [6; 4], [7; 4], [7; 4], [7; 4], [7; 4],
@@ -39,7 +39,7 @@ const CENTIPAWNS: i64 = 1212;
 //The zone of a king on `square`, seen from its side and mirrored to files e-h.
 #[inline(always)]
 pub fn zone(square: usize) -> usize {
-    if ZONES == 1 { 0 } else { ZONE_OF[square / 8][square % 8 - 4] }
+    ZONE_OF[square / 8][square % 8 - 4]
 }
 
 #[derive(Clone, Copy)]

@@ -19,7 +19,7 @@ use crate::valuenet::ValueNet;
 use crate::weights;
 
 const DEPTH: u32 = 7;           //of DeepSalmon's searches
-const SAMPLE: u64 = 16;         //one evaluated position in this many is kept
+const SAMPLE: u64 = 4;          //one evaluated position in this many is kept
 const DECIDED: i32 = 1500;
 
 //The network, noting some of the positions it is asked about.
