@@ -1,9 +1,12 @@
-//Trains DeepSalmon's network (nnue/valuenet.py). Three steps, described in
+//Trains DeepSalmon's network (nnue/valuenet.py). Its steps are described in
 //nnue/training/deep/README.md:
 //
 //  deep-train games <out dir> <parquet file>...      positions from people's games
 //  deep-train search <out dir> <weights> <minutes>   positions from DeepSalmon's searches
-//  deep-train train <weights out> --games <dir> --search <dir> [--millions 600]
+//  deep-train binpack <out dir> <one in> <millions>  Stockfish's published positions, on stdin
+//  deep-train train <weights out> --from <dir>[:share]... [--millions 600] [--result 0]
+//      [--rate 0.001] [--start <weights>]
+//  deep-train sizes <dir> <weights>...               average size of their evaluations
 
 //The searches and the inference are the engine's own.
 #[allow(dead_code)]
@@ -28,6 +31,7 @@ mod uci;
 #[path = "../../../../rust/src/valuenet.rs"]
 mod valuenet;
 
+mod binpack;
 mod data;
 mod games;
 mod search;
@@ -42,9 +46,13 @@ fn main() {
         ["search", out, weights, minutes] => {
             search::collect(out, weights, minutes.parse().expect("minutes"))
         }
+        ["binpack", out, one_in, millions] => binpack::convert_stream(
+            out, one_in.parse().expect("one in"), millions.parse().expect("millions"),
+        ),
+        ["sizes", dir, ref paths @ ..] => train::sizes(dir, paths),
         ["train", out, ref options @ ..] => train::train(out, &train::Options::parse(options)),
         _ => {
-            eprintln!("usage: deep-train games|search|train ... (see README.md)");
+            eprintln!("usage: deep-train games|search|binpack|train|sizes ... (see README.md)");
             std::process::exit(2);
         }
     }

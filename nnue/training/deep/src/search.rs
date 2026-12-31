@@ -8,14 +8,13 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use cozy_chess::{Board, Move};
 
 use crate::ab::Evaluator;
-use crate::data::{find_move, is_quiet, Rng, Writer, SCORE_LIMIT};
+use crate::data::{find_move, is_quiet, value_of, Position, Rng, Writer, UNKNOWN};
 use crate::deep::Engine;
 use crate::uci;
 use crate::valuenet::ValueNet;
@@ -25,6 +24,7 @@ const DEPTH: u32 = 7;           //of DeepSalmon's searches
 const LABEL_DEPTH: u32 = 5;     //of Stockfish's
 const SAMPLE: u64 = 45;         //one evaluated position in this many is kept
 const DECIDED: i32 = 1500;
+const MATE: i32 = 3000;         //centipawns that stand for mate
 
 //The network, noting some of the positions it is asked about.
 struct Sampler<'a> {
@@ -84,7 +84,7 @@ impl Stockfish {
             }
             if let Some(i) = words.iter().position(|&w| w == "score") {
                 let value: i32 = words[i + 2].parse().unwrap();
-                score = Some(if words[i + 1] == "cp" { value } else { SCORE_LIMIT * value.signum() });
+                score = Some(if words[i + 1] == "cp" { value } else { MATE * value.signum() });
             }
         }
     }
@@ -123,7 +123,7 @@ fn play(sampler: &Sampler, rng: &mut Rng) {
 
 pub fn collect(out: &str, weights: &str, minutes: f64) {
     let net = weights::read(weights);
-    let writer = Mutex::new(Writer::create(out));
+    let writer = Writer::create(out);
     let (games, kept) = (AtomicU64::new(0), AtomicU64::new(0));
     let end = Instant::now() + Duration::from_secs_f64(60.0 * minutes);
     let seed = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos() as u64;
@@ -132,6 +132,7 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
             let (net, writer, games, kept) = (&net, &writer, &games, &kept);
             s.spawn(move || {
                 let mut rng = Rng(seed ^ (i << 56));
+                let mut pen = writer.pen(rng.below(u64::MAX));
                 let noted = RefCell::new((Rng(rng.below(u64::MAX)), Vec::new()));
                 let sampler = Sampler { net, noted };
                 let (mut stockfish, mut done) = (Stockfish::start(), HashSet::new());
@@ -145,15 +146,12 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
                         }
                         if let Some((score, best)) = stockfish.label(&board) {
                             if is_quiet(&board, best) {
-                                found.push((board, score));
+                                found.push(Position::from_board(&board, value_of(score), UNKNOWN));
                             }
                         }
                     }
                     let total = kept.fetch_add(found.len() as u64, Relaxed) + found.len() as u64;
-                    let mut writer = writer.lock().unwrap();
-                    for (board, score) in found {
-                        writer.write(&board, score);
-                    }
+                    found.into_iter().for_each(|position| pen.write(position));
                     let games = games.fetch_add(1, Relaxed) + 1;
                     if games % 200 == 0 {
                         println!("{games} games, {total} positions");
@@ -163,4 +161,5 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
         }
     });
     println!("{} games, {} positions", games.into_inner(), kept.into_inner());
+    writer.finish();
 }

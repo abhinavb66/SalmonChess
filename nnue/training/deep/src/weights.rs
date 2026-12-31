@@ -21,6 +21,22 @@ pub fn read(path: &str) -> ValueNet {
     ValueNet::new(inputs, bias, outputs, &large, false).expect("weights in range")
 }
 
+//The parameters as the trainer holds them, less what rounding took away.
+pub fn read_floats(path: &str) -> Vec<f32> {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let (small, large) = bytes.split_at(2 * (INPUTS + 1 + 2 * OUTPUTS) * HIDDEN);
+    let mut floats: Vec<f32> = small
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes(b.try_into().unwrap()) as f32)
+        .collect();
+    let (inputs, outputs) = floats.split_at_mut((INPUTS + 1) * HIDDEN);
+    inputs.iter_mut().for_each(|w| *w /= ONE);
+    outputs.iter_mut().for_each(|w| *w /= OUTPUT_ONE);
+    floats.extend(large.chunks_exact(8)
+        .map(|b| (i64::from_le_bytes(b.try_into().unwrap()) as f64 / UNIT) as f32));
+    floats
+}
+
 pub fn write(path: &str, inputs: &[f32], bias: &[f32], outputs: &[f32], output_bias: &[f32]) {
     let mut bytes = Vec::new();
     for (weights, one) in [(inputs, ONE), (bias, ONE), (outputs, OUTPUT_ONE)] {

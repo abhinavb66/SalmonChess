@@ -1,19 +1,20 @@
-//The trainer. The network is small and its input sparse, so plain loops over
-//per-thread gradients are several times faster on a CPU than PyTorch.
+//The trainer. The network is small and its input sparse, so loops over per-thread
+//gradients are several times faster on a CPU than PyTorch.
 
 use std::thread;
 use std::time::Instant;
 
-use crate::data::{Positions, Rng, MEN, NONE};
+use crate::data::{Position, Positions, Rng, CERTAIN, MEN, UNKNOWN};
 use crate::valuenet::{HIDDEN, INPUTS, OUTPUTS};
 use crate::weights;
 
 const BATCH: usize = 16_384;
-const HELD_OUT: usize = 1 << 18;        //of each source's end, for measuring the error
+const HELD_OUT: usize = 1 << 17;        //of each source's end, for measuring the error
 const LARGEST: f32 = 1.98;              //what the integer version can hold
-const CP: f32 = 400.0;                  //centipawns to an output of 1
-const FIRST_RATE: f32 = 1e-3;
 const LAST_RATE: f32 = 2e-5;
+//The network's output, 400 centipawns to 1, times this is the logit of the expected
+//result.
+pub const SCALE: f32 = 3.3;
 
 //Parameters are one array: inputs [768, HIDDEN], bias [HIDDEN], outputs
 //[8, 2 * HIDDEN], output bias [8].
@@ -23,24 +24,31 @@ const OUT_BIAS: usize = OUT + OUTPUTS * 2 * HIDDEN;
 const PARAMETERS: usize = OUT_BIAS + OUTPUTS;
 
 pub struct Options<'a> {
-    games: &'a str,
-    search: &'a str,
+    from: Vec<(&'a str, f64)>,  //folders, and the share of samples to take from each
     millions: f64,              //training samples; positions are used repeatedly
-    share: f64,                 //of the samples that come from searches
+    result: f32,                //weight of the game's result in the target
+    rate: f32,
+    start: Option<&'a str>,     //weights to go on from
 }
 
 impl<'a> Options<'a> {
     pub fn parse(args: &[&'a str]) -> Options<'a> {
-        let mut options = Options { games: "", search: "", millions: 600.0, share: 0.6 };
+        let mut options =
+            Options { from: Vec::new(), millions: 600.0, result: 0.0, rate: 1e-3, start: None };
         for pair in args.chunks(2) {
             match *pair {
-                ["--games", dir] => options.games = dir,
-                ["--search", dir] => options.search = dir,
+                ["--from", source] => {
+                    let (dir, share) = source.rsplit_once(':').unwrap_or((source, "1"));
+                    options.from.push((dir, share.parse().expect("share")));
+                }
                 ["--millions", n] => options.millions = n.parse().expect("--millions"),
-                ["--share", x] => options.share = x.parse().expect("--share"),
+                ["--result", x] => options.result = x.parse().expect("--result"),
+                ["--rate", x] => options.rate = x.parse().expect("--rate"),
+                ["--start", path] => options.start = Some(path),
                 _ => panic!("unknown option {pair:?}"),
             }
         }
+        assert!(!options.from.is_empty(), "--from is needed");
         options
     }
 }
@@ -55,39 +63,78 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
+//The expected result for the side to move that the network should learn.
+fn target(p: &Position, result: f32) -> f32 {
+    let by_value = 0.5 + 0.5 * p.value as f32 / CERTAIN;
+    if p.result == UNKNOWN {
+        return by_value;
+    }
+    (1.0 - result) * by_value + result * (0.5 + 0.5 * p.result as f32)
+}
+
 //Both sides' rows in the input weights, as valuenet numbers them: each side sees the
 //board from its end, mirrored if its king is on files a-d. Returns how many.
-fn rows(men: &[u16; MEN], own: &mut [usize; MEN], other: &mut [usize; MEN]) -> usize {
-    let count = men.iter().position(|&m| m == NONE).unwrap_or(MEN);
-    let king = |index: u16| men.iter().find(|&&m| m / 64 == index).map_or(0, |&m| m as usize % 64);
+fn rows(p: &Position, own: &mut [usize; MEN], other: &mut [usize; MEN]) -> usize {
+    let count = p.men(own);
+    let king = |kind: usize| own[..count].iter().find(|&&m| m / 64 == kind).map_or(0, |&m| m % 64);
     let mirror = |king: usize| if king % 8 < 4 { 7 } else { 0 };
     let (own_flip, other_flip) = (mirror(king(5)), 56 ^ mirror(king(11)));
     for i in 0..count {
-        let man = men[i] as usize;
+        let man = own[i];
         own[i] = man ^ own_flip;
         other[i] = ((man + 384) % 768) ^ other_flip;
     }
     count
 }
 
-//The summed squared error in winning chances. Adds up its gradient if asked to.
-fn pass(p: &[f32], positions: Positions, mut gradient: Option<&mut [f32]>) -> f64 {
+const BLOCK: usize = 64;                //sums worked on at a time, to stay in registers
+
+//to = bias + the rows of the input weights
+#[inline(always)]
+fn gather(p: &[f32], rows: &[usize], to: &mut [f32]) {
+    for (b, to) in to.chunks_exact_mut(BLOCK).enumerate() {
+        let at = b * BLOCK;
+        let mut sums: [f32; BLOCK] = p[BIAS + at..][..BLOCK].try_into().unwrap();
+        for &row in rows {
+            let w: &[f32; BLOCK] = p[row * HIDDEN + at..][..BLOCK].try_into().unwrap();
+            for i in 0..BLOCK {
+                sums[i] += w[i];
+            }
+        }
+        to.copy_from_slice(&sums);
+    }
+}
+
+//Adds `from` to the rows of the gradient.
+#[inline(always)]
+fn scatter(gradient: &mut [f32], rows: &[usize], from: &[f32]) {
+    for (b, from) in from.chunks_exact(BLOCK).enumerate() {
+        let from: [f32; BLOCK] = from.try_into().unwrap();
+        for &row in rows {
+            let g: &mut [f32; BLOCK] =
+                (&mut gradient[row * HIDDEN + b * BLOCK..][..BLOCK]).try_into().unwrap();
+            for i in 0..BLOCK {
+                g[i] += from[i];
+            }
+        }
+    }
+}
+
+//The summed squared error in expected results. Adds up its gradient if asked to.
+fn pass(p: &[f32], positions: &[Position], result: f32, mut gradient: Option<&mut [f32]>) -> f64 {
     let (mut own, mut other) = ([0; MEN], [0; MEN]);
     let mut sums = vec![0f32; 2 * HIDDEN];
     let mut active = vec![0f32; 2 * HIDDEN];
     let mut back = vec![0f32; 2 * HIDDEN];
     let mut error = 0.0;
-    for (men, &score) in positions.inputs.iter().zip(positions.scores) {
-        let count = rows(men, &mut own, &mut other);
+    for position in positions {
+        let count = rows(position, &mut own, &mut other);
+        let (own, other) = (&own[..count], &other[..count]);
         let output = (count - 2) / 4;
         {
             let (a, b) = sums.split_at_mut(HIDDEN);
-            a.copy_from_slice(&p[BIAS..OUT]);
-            b.copy_from_slice(&p[BIAS..OUT]);
-            for i in 0..count {
-                add(a, &p[own[i] * HIDDEN..][..HIDDEN]);
-                add(b, &p[other[i] * HIDDEN..][..HIDDEN]);
-            }
+            gather(p, own, a);
+            gather(p, other, b);
         }
         let weights = &p[OUT + output * 2 * HIDDEN..][..2 * HIDDEN];
         let mut lanes = [0f32; 16];
@@ -99,12 +146,12 @@ fn pass(p: &[f32], positions: Positions, mut gradient: Option<&mut [f32]>) -> f6
                 lanes[i] += active[i] * active[i] * weights[i];
             }
         }
-        let chance = sigmoid(lanes.iter().sum::<f32>() + p[OUT_BIAS + output]);
-        let miss = chance - sigmoid(score as f32 / CP);
+        let chance = sigmoid(SCALE * (lanes.iter().sum::<f32>() + p[OUT_BIAS + output]));
+        let miss = chance - target(position, result);
         error += (miss * miss) as f64;
 
         let Some(gradient) = gradient.as_deref_mut() else { continue };
-        let slope = 2.0 * miss * chance * (1.0 - chance);
+        let slope = SCALE * 2.0 * miss * chance * (1.0 - chance);
         gradient[OUT_BIAS + output] += slope;
         for (g, &x) in gradient[OUT + output * 2 * HIDDEN..][..2 * HIDDEN].iter_mut().zip(&active) {
             *g += slope * x * x;
@@ -115,24 +162,20 @@ fn pass(p: &[f32], positions: Positions, mut gradient: Option<&mut [f32]>) -> f6
         let (a, b) = back.split_at(HIDDEN);
         add(&mut gradient[BIAS..OUT], a);
         add(&mut gradient[BIAS..OUT], b);
-        for i in 0..count {
-            add(&mut gradient[own[i] * HIDDEN..][..HIDDEN], a);
-            add(&mut gradient[other[i] * HIDDEN..][..HIDDEN], b);
-        }
+        scatter(gradient, own, a);
+        scatter(gradient, other, b);
     }
     error
 }
 
-fn mean_error(p: &[f32], positions: Positions, threads: usize) -> f64 {
-    let n = positions.len();
+fn mean_error(p: &[f32], source: &Source, result: f32, threads: usize) -> f64 {
     let total: f64 = thread::scope(|s| {
-        let parts: Vec<_> = (0..threads)
-            .map(|i| positions.range(n * i / threads, n * (i + 1) / threads))
-            .map(|part| s.spawn(move || pass(p, part, None)))
+        let parts: Vec<_> = source.test.chunks(source.test.len().div_ceil(threads))
+            .map(|part| s.spawn(move || pass(p, part, result, None)))
             .collect();
         parts.into_iter().map(|t| t.join().unwrap()).sum()
     });
-    total / n as f64
+    total / source.test.len() as f64
 }
 
 fn initial() -> Vec<f32> {
@@ -145,58 +188,60 @@ fn initial() -> Vec<f32> {
     p
 }
 
-//Walks through a source in batches, starting over at a different offset.
-struct Batches {
-    from: Positions,
-    size: usize,
+//A folder of positions, walked through in batches, again and again.
+struct Source<'a> {
+    name: &'a str,
+    positions: Positions,
+    test: Vec<Position>,
+    size: usize,                //of its part of a batch
     at: usize,
-    rounds: usize,
 }
 
-impl Batches {
-    fn next(&mut self) -> Positions {
-        if self.at + self.size > self.from.len() {
-            self.rounds += 1;
-            self.at = self.rounds * 7919 % self.size.max(1);
+impl<'a> Source<'a> {
+    fn open(name: &'a str, size: usize) -> Source<'a> {
+        let positions = Positions::open(name);
+        let first = positions.len().checked_sub(2 * HELD_OUT).expect("too few positions") + HELD_OUT;
+        let mut test = Vec::new();
+        while first + test.len() < positions.len() {
+            test.extend(positions.slice(first + test.len(), HELD_OUT));
         }
+        println!("{name}: {} positions, {size} in a batch", first);
+        Source { name, positions, test, size, at: 0 }
+    }
+
+    fn next(&mut self) -> &'static [Position] {
+        if self.at + self.size > self.positions.len() - HELD_OUT {
+            self.at = 0;
+        }
+        let batch = self.positions.slice(self.at, self.size);
         self.at += self.size;
-        self.from.range(self.at - self.size, self.at)
+        batch
     }
 }
 
 pub fn train(out: &str, options: &Options) {
     let threads = thread::available_parallelism().unwrap().get();
-    let split = |dir| {
-        let all = Positions::open(dir);
-        let n = all.len().checked_sub(HELD_OUT).expect("too few positions");
-        (all.range(0, n), all.range(n, all.len()))
-    };
-    let ((games, games_test), (search, search_test)) = (split(options.games), split(options.search));
-    //Neighbours are mostly from the same game; batches need variety.
-    let search = search.shuffled();
-    println!("{} positions from games, {} from searches", games.len(), search.len());
-    let from_search = (BATCH as f64 * options.share) as usize;
-    let mut sources = [
-        Batches { from: games, size: BATCH - from_search, at: 0, rounds: 0 },
-        Batches { from: search, size: from_search, at: 0, rounds: 0 },
-    ];
+    let shares: f64 = options.from.iter().map(|(_, share)| share).sum();
+    let mut sources: Vec<Source> = options.from.iter()
+        .map(|&(dir, share)| Source::open(dir, (BATCH as f64 * share / shares) as usize))
+        .collect();
 
-    let mut p = initial();
+    let mut p = options.start.map_or_else(initial, weights::read_floats);
     let (mut mean, mut square) = (vec![0f32; PARAMETERS], vec![0f32; PARAMETERS]);
     let mut gradients = vec![vec![0f32; PARAMETERS]; threads];
     let steps = (options.millions * 1e6 / BATCH as f64) as usize;
-    let start = Instant::now();
+    let (start, result) = (Instant::now(), options.result);
     for step in 1..=steps {
-        let batches = sources.each_mut().map(|s| s.next());
+        let batches: Vec<_> = sources.iter_mut().map(|s| s.next()).collect();
         thread::scope(|s| {
             for (i, gradient) in gradients.iter_mut().enumerate() {
-                let p = &p;
+                let (p, batches) = (&p, &batches);
                 s.spawn(move || {
                     gradient.fill(0.0);
                     for batch in batches {
                         let n = batch.len();
-                        let part = batch.range(n * i / threads, n * (i + 1) / threads);
-                        pass(p, part, Some(&mut *gradient));
+                        let part = &batch[n * i / threads..n * (i + 1) / threads];
+                        pass(p, part, result, Some(&mut *gradient));
                     }
                 });
             }
@@ -205,7 +250,7 @@ pub fn train(out: &str, options: &Options) {
         //Adam, with the rate falling along a cosine after a short warm-up
         let done = step as f32 / steps as f32;
         let fall = 0.5 * (1.0 + (std::f32::consts::PI * done).cos());
-        let rate = (LAST_RATE + (FIRST_RATE - LAST_RATE) * fall) * (step as f32 / 500.0).min(1.0);
+        let rate = (LAST_RATE + (options.rate - LAST_RATE) * fall) * (step as f32 / 500.0).min(1.0);
         let unbias = [0.9f32, 0.999].map(|decay| 1.0 / (1.0 - decay.powi(step as i32)));
         let size = PARAMETERS.div_ceil(threads);
         thread::scope(|s| {
@@ -229,12 +274,26 @@ pub fn train(out: &str, options: &Options) {
         });
 
         if step % (steps / 20).max(1) == 0 || step == steps {
-            let errors = [games_test, search_test].map(|test| mean_error(&p, test, threads));
-            println!(
-                "{:3.0}%  error on games {:.5}, on searches {:.5}  {:.0}s",
-                100.0 * done, errors[0], errors[1], start.elapsed().as_secs_f64()
-            );
+            print!("{:3.0}%  {:.0}s  error", 100.0 * done, start.elapsed().as_secs_f64());
+            for source in &sources {
+                print!("  {} {:.5}", source.name, mean_error(&p, source, result, threads));
+            }
+            println!();
             weights::write(out, &p[..BIAS], &p[BIAS..OUT], &p[OUT..OUT_BIAS], &p[OUT_BIAS..]);
         }
+    }
+}
+
+//Prints how large each network's evaluations are, on average, for the same positions.
+pub fn sizes(dir: &str, paths: &[&str]) {
+    use crate::ab::Evaluator;
+    let positions = Positions::open(dir);
+    let boards: Vec<_> = positions.slice(0, 100_000).iter().filter_map(|p| p.board()).collect();
+    for path in paths {
+        let net = weights::read(path);
+        let sum: f64 = boards.iter()
+            .map(|b| net.eval(&net.root(b), b).clamp(-1000, 1000).abs() as f64)
+            .sum();
+        println!("{path}: {:.1} centipawns from 0 on average", sum / boards.len() as f64);
     }
 }

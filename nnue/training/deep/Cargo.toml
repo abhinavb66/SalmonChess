@@ -9,6 +9,7 @@ arrow-array = "56"
 cozy-chess = "0.3.4"
 memmap2 = "0.9"
 parquet = { version = "56", default-features = false, features = ["arrow", "snap", "zstd"] }
+sfbinpack = "0.6.5"
 
 [profile.release]
 lto = true
