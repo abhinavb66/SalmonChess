@@ -1,23 +1,32 @@
-//Scores positions with Stockfish's evaluation (its networks, no search). It replaces
-//Stockfish's own main.cpp.
-//  label <folder>        sets the values in a folder of training positions
-//  label raw <file>      prints the scores of a file's positions, as 16-bit numbers
+//Scores positions with Stockfish. It replaces Stockfish's own main.cpp.
+//  label <depth> <folder>      sets the values in a folder of training positions, and
+//                              shuffles each part: in the order they were found,
+//                              scoring is faster
+//  label <depth> raw <file>    prints the scores of a file's positions, as 16-bit numbers
+//Depth 0 is its evaluation, without a search. That can't see what is about to be taken.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include "bitboard.h"
+#include "engine.h"
 #include "evaluate.h"
 #include "misc.h"
 #include "nnue/network.h"
 #include "nnue/nnue_accumulator.h"
 #include "position.h"
+#include "score.h"
+#include "search.h"
+#include "uci.h"
 
 using namespace Stockfish;
 namespace NN = Eval::NNUE;
@@ -32,49 +41,79 @@ struct Record {
 };
 static_assert(sizeof(Record) == 32);
 
+//The record has the side to move as White.
+std::string fen_of(const Record& r) {
+    char board[64] = {};
+    int  i         = 0;
+    for (uint64_t men = r.men; men; men &= men - 1, ++i)
+        board[__builtin_ctzll(men)] = "PNBRQKpnbrqk"[r.kinds[i / 2] >> 4 * (i % 2) & 15];
+    std::string fen;
+    fen.reserve(90);
+    for (int rank = 7; rank >= 0; --rank)
+    {
+        int empty = 0;
+        for (int file = 0; file < 8; ++file)
+        {
+            char c = board[8 * rank + file];
+            if (!c)
+            {
+                ++empty;
+                continue;
+            }
+            if (empty)
+                fen += char('0' + empty);
+            empty = 0;
+            fen += c;
+        }
+        if (empty)
+            fen += char('0' + empty);
+        if (rank)
+            fen += '/';
+    }
+    return fen + " w - - 0 1";
+}
+
+//Scores are for the side to move, in Stockfish's internal units.
 struct Scorer {
     const NN::Networks&                    networks;
     NN::AccumulatorStack                   stack;
     std::unique_ptr<NN::AccumulatorCaches> caches;
+    std::unique_ptr<Engine>                engine;
+    Search::LimitsType                     limits;
+    Score                                  found;
 
-    explicit Scorer(const NN::Networks& n) :
-        networks(n), caches(std::make_unique<NN::AccumulatorCaches>(n)) {}
+    Scorer(const NN::Networks& n, int depth) :
+        networks(n), caches(std::make_unique<NN::AccumulatorCaches>(n)) {
+        if (!depth)
+            return;
+        engine = std::make_unique<Engine>();
+        engine->set_on_update_no_moves([this](const auto& info) { found = info.score; });
+        engine->set_on_update_full([this](const auto& info) { found = info.score; });
+        engine->set_on_iter([](const auto&) {});
+        engine->set_on_bestmove([](auto, auto) {});
+        engine->set_on_verify_networks([](auto) {});
+        limits.depth = depth;
+    }
 
-    //For the side to move, in Stockfish's internal units. The record has it as White.
     int score(const Record& r) {
-        char board[64] = {};
-        int  i         = 0;
-        for (uint64_t men = r.men; men; men &= men - 1, ++i)
-            board[__builtin_ctzll(men)] = "PNBRQKpnbrqk"[r.kinds[i / 2] >> 4 * (i % 2) & 15];
-        std::string fen;
-        fen.reserve(90);
-        for (int rank = 7; rank >= 0; --rank)
-        {
-            int empty = 0;
-            for (int file = 0; file < 8; ++file)
-            {
-                char c = board[8 * rank + file];
-                if (!c)
-                {
-                    ++empty;
-                    continue;
-                }
-                if (empty)
-                    fen += char('0' + empty);
-                empty = 0;
-                fen += c;
-            }
-            if (empty)
-                fen += char('0' + empty);
-            if (rank)
-                fen += '/';
-        }
-        fen += " w - - 0 1";
-        Position  position;
-        StateInfo state;
+        std::string fen = fen_of(r);
+        Position    position;
+        StateInfo   state;
         position.set(fen, false, &state);
-        stack.reset(position, networks, *caches);
-        return Eval::evaluate(networks, position, stack, *caches, 0);
+        if (!engine)
+        {
+            stack.reset(position, networks, *caches);
+            return Eval::evaluate(networks, position, stack, *caches, 0);
+        }
+        engine->set_position(fen, {});
+        engine->go(limits);
+        engine->wait_for_search_finished();
+        if (!found.is<Score::InternalUnits>())
+            return found.is<Score::Mate>() && found.get<Score::Mate>().plies <= 0 ? -10000 : 10000;
+        //It comes in centipawns, whose size depends on the men left.
+        constexpr int big = 1000000;
+        return int(std::lround(double(found.get<Score::InternalUnits>().value) * big
+                               / UCIEngine::to_cp(big, position)));
     }
 };
 
@@ -102,33 +141,35 @@ int main(int argc, char* argv[]) {
     networks->big.load("", "");
     networks->small.load("", "");
 
-    if (argc == 3 && std::string(argv[1]) == "raw")
+    const int depth = argc > 1 ? std::atoi(argv[1]) : 0;
+    if (argc == 4 && std::string(argv[2]) == "raw")
     {
-        Scorer scorer(*networks);
-        for (const Record& r : read(argv[2]))
+        Scorer scorer(*networks, depth);
+        for (const Record& r : read(argv[3]))
         {
             int16_t score = int16_t(scorer.score(r));
             std::fwrite(&score, 2, 1, stdout);
         }
         return 0;
     }
-    if (argc != 2)
-        return std::fprintf(stderr, "usage: label [raw] <path>\n"), 2;
+    if (argc != 3)
+        return std::fprintf(stderr, "usage: label <depth> [raw] <path>\n"), 2;
 
     std::vector<std::string> paths;
-    for (const auto& entry : std::filesystem::directory_iterator(argv[1]))
+    for (const auto& entry : std::filesystem::directory_iterator(argv[2]))
         if (entry.path().extension() == ".bin")
             paths.push_back(entry.path());
     std::atomic<size_t>      next = 0, total = 0;
     std::vector<std::thread> threads;
     for (unsigned i = 0; i < std::thread::hardware_concurrency(); ++i)
         threads.emplace_back([&] {
-            Scorer scorer(*networks);
+            Scorer scorer(*networks, depth);
             for (size_t n; (n = next++) < paths.size();)
             {
                 auto records = read(paths[n]);
                 for (Record& r : records)
                     r.value = value_of(scorer.score(r));
+                std::shuffle(records.begin(), records.end(), std::mt19937_64(n));
                 std::string copy = paths[n] + ".tmp";
                 FILE*       f    = std::fopen(copy.c_str(), "wb");
                 if (!f || std::fwrite(records.data(), sizeof(Record), records.size(), f) != records.size()
