@@ -53,8 +53,9 @@ needs a long training run, and the search would still waste most of its time.
   reductions and pruning, futility, static exchange pruning, extensions, and
   history-based ordering. The matches decide which stay.
 - **Evaluation:** SalmonNNUE's v3 net or Salmon's hand-written one, whichever wins.
-  (Outcome: they scored level, and their average beat the net by +67 Elo, so
-  DeepSalmon uses both.)
+  (Outcome: they scored level, and their average beat the net by +67 Elo. A net
+  trained for DeepSalmon then beat the average by several hundred; see the second
+  round in the plan.)
 - **Safety check:** with every lossy rule off, the search must return the same
   score as the existing un-pruned search at the same depth.
 - **Rules of the game:** the same draw, repetition and mate-score conventions as

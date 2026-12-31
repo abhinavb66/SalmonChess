@@ -39,16 +39,17 @@ changes to `rust/`.
 
 | Engine | How it picks a move | Rating with Rust |
 |---|---|---|
-| [`DeepSalmon.py`](DeepSalmon.py) | Alpha-beta search that looks deeper by spending little time on unpromising moves, scoring positions with both the network and the hand-written evaluation | about 2900 |
+| [`DeepSalmon.py`](DeepSalmon.py) | Alpha-beta search that looks deeper by spending little time on unpromising moves, scoring positions with a neural network of its own | about 3270 |
 | [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2590 |
 | [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2580 |
 | [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2530 |
 | [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | about 880 (rough) |
 
-**DeepSalmon is clearly the strongest.** At 1 second a move it won 113 and drew 7 of
-120 games against Salmon, SalmonNNUEPure and SalmonNNUE, 40 against each. Its
-rating is less exact, roughly ±105, from 160 games on one computer against
-Stockfish limited to UCI_Elo 2300, 2500, 2700 and 3100.
+**DeepSalmon is clearly the strongest.** At 1 second a move it won 114 and drew 6 of
+120 games against Salmon, SalmonNNUEPure and SalmonNNUE, 40 against each. Its rating,
+roughly ±45, comes from 200 games on one computer against Stockfish limited to UCI_Elo
+2300, 2500, 2700, 3100 and 3190. That last one is Stockfish's highest rated setting,
+and DeepSalmon scored 64% against it.
 
 The next three ratings are each roughly ±30, so **Salmon and SalmonNNUEPure are
 too close to rank**, and SalmonNNUE is probably slightly weaker. They come from
@@ -90,7 +91,7 @@ PyTorch.
 
 - [`minimax.py`](minimax.py) and [`eval.py`](eval.py): the classical search and
   evaluation
-- [`nnue/`](nnue): the network, the three searches that use it, and training
+- [`nnue/`](nnue): the networks, the four searches that use them, and training
 - [`rust/`](rust): the Rust versions of the searches
 - [`nets/README.md`](nets/README.md): the trained networks and their history
 - [`ci/`](ci): how pull requests are checked for strength and speed

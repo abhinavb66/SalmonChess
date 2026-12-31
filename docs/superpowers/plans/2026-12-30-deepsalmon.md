@@ -138,3 +138,76 @@ Against Stockfish (0.3 s a move, 40 games per level):
 | 3100 | 5 | 10 | 25 |
 
 Rating: 2900 (95% CI +-105), or 2897 on the three levels CI uses.
+
+## Second round: a network of its own
+
+Asked to make DeepSalmon stronger still, I replaced the average of SalmonNNUE's
+network and Salmon's evaluation with a network trained for this search
+(`nnue/valuenet.py`; how it is trained: `nnue/training/deep/README.md`). Same runner,
+random openings, one game per core.
+
+| Network | Against | Elo | 95% CI | Games | ms/move | Kept |
+|---|---|---|---|---|---|---|
+| Trained on people's games only, 256 sums a side | the average | -132 | -192 to -79 | 176 | 15 | no |
+| ... trained to be averaged with Salmon's evaluation | ... averaged as it is | -253 | -372 to -170 | 66 | 15 | no |
+| 60% of its samples from DeepSalmon's searches | the average | +252 | +201 to +315 | 200 | 15 | yes |
+| ... 30% | 60% | -33 | -64 to -1 | 300 | 15 | no |
+| 4 sets of inputs by king position | 1 set | -36 | -63 to -9 | 400 | 20 | no |
+| 512 sums a side | 256 | +14 | -13 to +41 | 400 | 20 | yes |
+| ... | the average | +377 | +312 to +470 | 200 | 20 | - |
+| 24M search positions instead of 7.7M (v1) | 7.7M | +162 | +117 to +212 | 200 | 20 | yes |
+| v1 with 1/8 of Salmon's evaluation | v1 | -4 | -28 to +20 | 500 | 15 | no |
+| 43M search positions (v2) | v1 | +39 | +20 to +59 | 800 | 15 | yes |
+
+The error on positions from people's games was a poor guide: the first network had a
+quarter less of it than the average and lost. Those positions are nearly all balanced,
+while a search spends its time on lopsided ones.
+
+Search rules, with v1 or v2:
+
+| Change | Elo | 95% CI | Games | ms/move | Kept |
+|---|---|---|---|---|---|
+| Without null move | -23 | -45 to -2 | 586 | 12 | no |
+| Without razoring | -26 | -48 to -3 | 512 | 12 | no |
+| A capture that wins far more than needed ends the search early (probcut) | +15 | -1 to +31 | 1000 | 12 | yes |
+| Correction by the last two moves | +10 | -6 to +27 | 1000 | 12 | yes |
+| ... both, with v2 | +6 | -9 to +20 | 1200 | 15 | yes |
+| Move history four plies back | +1 | -15 to +17 | 1000 | 12 | no |
+| More reduction without a table move | -25 | -47 to -3 | 488 | 12 | no |
+| More reduction when the table's move is a capture | -4 | -20 to +12 | 1000 | 12 | no |
+| Reducing later winning captures | -1 | -16 to +15 | 1000 | 12 | no |
+| Internal iterative reduction, again | -21 | -41 to -1 | 576 | 12 | no |
+| A reduced move that does well is searched again one ply deeper, or one less if barely | +16 | +0 to +33 | 1000 | 12 | no |
+| ... only one less | -26 | -46 to -6 | 672 | 12 | no |
+| ... only one deeper, early in the line | +3 | -11 to +18 | 1200 | 15 | no |
+| All 26 search numbers, tuned by 9,000 pairs of games at 10 ms (SPSA) | +10 | -5 to +26 | 1200 | 15 | no |
+| ... the same at a slower speed | -10 | -31 to +11 | 500 | 60 | no |
+
+"One ply deeper" won its match but was dropped: the depth can then stop falling along a
+line, and from 2 of 30 random positions a depth-9 search took over 20 times as long as
+any other. `test_deep.py` now checks for this.
+
+### Result at 1 second a move
+
+The real engine scripts over UCI from `openings.txt`, one game per core.
+
+Against the version from the first round: 56 wins, 3 draws, 1 loss, +545 Elo (95% CI
++419 to +1182).
+
+Against Salmon, SalmonNNUEPure and SalmonNNUE: 38 wins, 2 draws and no losses in 40
+games each.
+
+Against Stockfish (0.3 s a move, 40 games per level):
+
+| UCI_Elo | Wins | Draws | Losses | First round, for comparison |
+|---|---|---|---|---|
+| 2300 | 40 | 0 | 0 | 38, 2, 0 |
+| 2500 | 39 | 1 | 0 | 30, 8, 2 |
+| 2700 | 37 | 3 | 0 | 27, 11, 2 |
+| 3100 | 18 | 20 | 2 | 5, 10, 25 |
+| 3190 | 14 | 23 | 3 | - |
+
+Rating: 3270 (95% CI 3227 to 3317), the single number that fits all 200 games best. On
+the four levels both versions met, the same fit gives 3253 for this one and 2903 for the
+first. `gauntlet.py`'s own estimate, the mean over levels, is 3231: it counts a 100%
+score as 99%, so it understates a rating far above a level.

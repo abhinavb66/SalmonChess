@@ -27,7 +27,7 @@ the training pipeline):
 
 All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
-(Salmon), 25x (SalmonNNUEPure), 100x (SalmonNNUE) and 90x (DeepSalmon) more
+(Salmon), 25x (SalmonNNUEPure), 100x (SalmonNNUE) and 140x (DeepSalmon) more
 positions a second.
 
 Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at UCI_Elo
@@ -36,10 +36,11 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - Salmon: 2587 ± 28 (720 games)
 - SalmonNNUEPure: 2579 ± 25 (960 games)
 - SalmonNNUE: 2534 ± 28 (720 games)
-- DeepSalmon: 2900 ± 105 (160 games on one 4-core machine, not CI, with
-  Stockfish 3100 as a fourth opponent; 2897 without it). It won 113 and drew 7 of
-  120 games against the three engines above. It scores 98% against Stockfish
-  2300, so that CI level says little about it.
+- DeepSalmon: 3270 ± 45 (200 games on one 4-core machine, not CI, with Stockfish
+  3100 and 3190 as extra opponents, one fit over all games). It won 114 and drew 6 of
+  120 games against the three engines above. **CI can't rate it**: it scores 99% against CI's three levels,
+  so a CI run shows only whether it broke. Measure a change against the previous
+  version, or against Stockfish 3100 and 3190 (the highest UCI_Elo there is).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 

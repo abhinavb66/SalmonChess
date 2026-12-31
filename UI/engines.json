@@ -60,11 +60,11 @@
     "label": "DeepSalmon",
     "type": "builtin",
     "script": "DeepSalmon.py",
-    "elo": 2900,
-    "blurb": "Averages SalmonNNUE's network and Salmon's evaluation, and looks much further ahead by spending little time on unpromising moves.",
+    "elo": 3270,
+    "blurb": "Looks much further ahead than the others by spending little time on unpromising moves, with a network trained on people's games and its own searches.",
     "tags": [
       "selective search",
-      "NNUE + classical eval",
+      "own network",
       "remembers between turns"
     ],
     "icon": "anchor"

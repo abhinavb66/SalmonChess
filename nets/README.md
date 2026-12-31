@@ -71,4 +71,6 @@ both are needed.
 | `deep_salmon_v1.npz` | 24M | 600M | +162 Elo (+117 to +212, 200 games) over a net trained on 7.7M, which was itself +377 (+312 to +470, 200 games) over the average of `salmon_nnue_v3.npz` and Salmon's evaluation |
 | `deep_salmon_v2.npz` | 43M | 1000M | +39 Elo (+20 to +59, 800 games) over v1 |
 
-All of these are from very fast games, so don't read them as gains at 1 second a move.
+These are from very fast games. At 1 second a move, DeepSalmon with v2 beat the version
+with the average 56-1 with 3 draws, about +545 Elo (it also has two new search rules,
+worth about 10).
