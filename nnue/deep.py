@@ -16,7 +16,6 @@ import cozy_chess as cc
 import common
 from common import MATE as OUTER_MATE, insufficient_material, repeated_positions, to_uci
 import eval as classic
-from nnue.network import Accumulator
 
 MATE = 32_000                   #inside the search; table scores are 16-bit in Rust
 MATE_THRESHOLD = MATE - 1000
@@ -158,25 +157,6 @@ def _correction_keys(board):
         return _mix(_mix(heavy) + odd & _M64) + own & _M64
 
     return key(pawns & white, pawns & black), key(men(white), 1), key(men(black), 2)
-
-
-#The average of the network's evaluation and Salmon's hand-written one. They err in
-#different ways, and together they beat either alone.
-class MixedEval:
-    def __init__(self, net):
-        self.net = net
-
-    def root(self, board):
-        return Accumulator.from_board(self.net, board), classic.state(board)
-
-    def child(self, state, board, move, after):
-        return state[0].play(self.net, board, move, after), classic.update(state[1], board, move)
-
-    #Centipawns from the side to move's view
-    def eval(self, state, board):
-        white = classic.evaluate(state[1], board)
-        net = self.net.eval_cp(state[0], board.side_to_move())
-        return _div(net + (-white if _side(board) else white), 2)
 
 
 def _is_castling(board, move):
@@ -695,5 +675,5 @@ def search(board, depth, time, evaluator, engine, history=None, info=None):
 
 def bestMove(board, depth=64, time=common.default_movetime, history=None, net=None, engine=None,
              info=None):
-    move, _, _ = search(board, depth, time, MixedEval(net), engine or Engine(), history, info)
+    move, _, _ = search(board, depth, time, net, engine or Engine(), history, info)
     return "0000" if move is None else to_uci(board, move)

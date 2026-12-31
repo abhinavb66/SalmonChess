@@ -28,12 +28,13 @@ _PATHS = {
     "pure": ["SalmonNNUEPure.py", "SalmonNNUE.py", "minimax.py", "eval.py",
              "nnue/alphabeta.py", "nnue/rust_alphabeta.py", "nnue/rust_engine.py",
              "nnue/network.py", "rust/*", "nets/*", "common.py"],
-    #plays SalmonNNUE's net and Salmon's evaluation
-    "deep": ["DeepSalmon.py", "SalmonNNUE.py", "eval.py", "nnue/deep.py", "nnue/rust_deep.py",
-             "nnue/rust_engine.py", "nnue/network.py", "rust/*", "nets/*", "common.py"],
+    #borrows eval's piece values
+    "deep": ["DeepSalmon.py", "eval.py", "nnue/deep.py", "nnue/rust_deep.py", "nnue/valuenet.py",
+             "nets/deep_*", "rust/*", "common.py"],
 }
 _EXCLUDE = {"nnue": ["nnue/training/*", "nnue/alphabeta.py", "nnue/rust_alphabeta.py",
-                     "nnue/deep.py", "nnue/rust_deep.py"]}
+                     "nnue/deep.py", "nnue/rust_deep.py", "nnue/valuenet.py", "nets/deep_*"],
+            "pure": ["nets/deep_*"]}
 
 def engines_touched(paths):
     out = []

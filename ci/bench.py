@@ -91,7 +91,11 @@ def bench_deep():
     from nnue import rust_deep
     if not rust_deep.AVAILABLE:
         sys.exit("salmon_nnue_rs has no DeepEngine; refusing to benchmark the Python fallback")
-    return bench_alphabeta(_Forgetful(rust_deep, rust_deep.make_engine(default_net())), DEEP_DEPTH)
+    import DeepSalmon
+    from nnue import valuenet
+    path = DeepSalmon._DEFAULT_NET
+    net = valuenet.ValueNet.load(path) if os.path.exists(path) else valuenet.make_random_net()
+    return bench_alphabeta(_Forgetful(rust_deep, rust_deep.make_engine(net)), DEEP_DEPTH)
 
 
 def default_net():

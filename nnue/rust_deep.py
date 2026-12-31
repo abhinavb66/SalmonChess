@@ -4,7 +4,6 @@
 import sys
 
 import common
-from nnue import rust_engine
 
 salmon_nnue_rs = common.rust_extension()
 AVAILABLE = hasattr(salmon_nnue_rs, "DeepEngine")
@@ -15,11 +14,12 @@ if salmon_nnue_rs and not AVAILABLE:
 nodes = 0                       #positions visited by the last search (bench parity)
 
 
-#The engine remembers what its searches learned until clear() is called. quant is
-#as in rust_engine.make_engine.
-def make_engine(net, quant=None, table_mb=64):
-    return salmon_nnue_rs.DeepEngine(
-        rust_engine.make_engine(net, quant=quant, tree_reuse=False), table_mb)
+#The engine remembers what its searches learned until clear() is called. Without a
+#net (a valuenet.ValueNet) it plays Salmon's evaluation.
+def make_engine(net, table_mb=64, selective=True, portable=False):
+    weights = net and tuple(a.astype(a.dtype.newbyteorder("<")).tobytes()
+                            for a in (net.inputs, net.bias, net.outputs, net.output_bias))
+    return salmon_nnue_rs.DeepEngine(weights, table_mb, selective, portable)
 
 
 def bestMove(board, depth=64, time=common.default_movetime, history=None, engine=None,

@@ -12,13 +12,13 @@ import chess
 import cozy_chess as cc
 
 from common import from_uci, rust_extension, to_uci
-from nnue import rust_engine
-from nnue.network import make_random_net
+from nnue import rust_deep, valuenet
 from test_minimax import check_repetition_rule
-from test_rust_alphabeta import NET, POSITIONS
+from test_rust_alphabeta import POSITIONS
 
 rs = rust_extension()
 MATE = 1_000_000
+NET = valuenet.make_random_net()
 
 
 def _skip():
@@ -26,8 +26,7 @@ def _skip():
 
 
 def _engine(selective=True, net=NET):
-    base = rust_engine.make_engine(net, quant=False, tree_reuse=False) if net else None
-    return rs.DeepEngine(base, 4, selective)
+    return rust_deep.make_engine(net, 4, selective)
 
 
 #Without castling rights: ab.rs counts castling as a capture, so its quiescence
@@ -100,33 +99,6 @@ def _see(board, move):
     after.set_piece_at(move.to_square, chess.Piece(move.promotion or piece.piece_type, board.turn))
     after.turn = not board.turn
     return gain - _exchange(after, move.to_square)
-
-
-#The integer network: carried along move by move it must equal a fresh start
-#exactly, and it may differ from the exact network only by rounding, of which the
-#mix with Salmon's evaluation halves the effect.
-def test_integer_evaluation():
-    if not rs:
-        return _skip()
-    net = make_random_net(seed=0)
-    fast = rs.DeepEngine(rust_engine.make_engine(net, quant=True, tree_reuse=False), 1)
-    exact = _engine(net=net)
-    rng, worst = random.Random(4), 0
-    starts = [cc.Board().fen(), "r3k2r/1P4P1/8/3pP3/3Pp3/8/1p4p1/R3K2R w KQkq d6 0 1"]
-    for game in range(40):
-        fen, moves = starts[game % 2], []
-        board = cc.Board.from_fen(fen)
-        for _ in range(60):
-            legal = list(board.generate_moves())
-            if not legal:
-                break
-            move = rng.choice(legal)
-            moves.append(to_uci(board, move))
-            board.play(move)
-            carried = fast.eval_after(fen, moves)
-            assert carried == fast.eval_after(board.fen(), []), f"{fen} {moves}"
-            worst = max(worst, abs(carried - exact.eval_after(board.fen(), [])))
-    assert worst <= 2, f"{worst} centipawns off"
 
 
 def test_static_exchange():

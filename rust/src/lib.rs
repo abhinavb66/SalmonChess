@@ -8,24 +8,23 @@
 mod ab;
 mod classic;
 mod deep;
-mod fastnet;
 mod mcts;
-mod mixed;
 mod net;
 mod uci;
+mod valuenet;
 
 use std::sync::Mutex;
 
 use cozy_chess::Board;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 
 use ab::Evaluator;
 use classic::Classic;
-use fastnet::FastNet;
 use mcts::TreeCache;
-use mixed::Mixed;
 use net::{Accumulator, Net};
+use valuenet::ValueNet;
 
 fn parse_board(fen: &str) -> PyResult<Board> {
     Board::from_fen(fen, false).map_err(|e| PyValueError::new_err(format!("bad fen: {:?}", e)))
@@ -299,13 +298,11 @@ impl RustEngine {
     }
 }
 
-//DeepSalmon's search (deep.rs) over a RustEngine's net mixed with Salmon's
-//evaluation, or the latter alone without a net. It keeps what it learned from one search to the next.
+//DeepSalmon's search (deep.rs) over its own network, or over Salmon's evaluation
+//without one. It keeps what it learned from one search to the next.
 #[pyclass(frozen)]
 struct DeepEngine {
-    net: Option<Py<RustEngine>>,
-    //The net in integers, unless exact inference was asked for.
-    fast: Option<FastNet>,
+    net: Option<ValueNet>,
     table_mb: usize,
     selective: bool,
     //Taken for the length of a search, so that a report may call back in.
@@ -324,12 +321,30 @@ impl DeepEngine {
 
 #[pymethods]
 impl DeepEngine {
+    //`net` is ValueNet::new's arrays as little-endian bytes. `portable` leaves out the
+    //AVX2 code, for the tests.
     #[new]
-    #[pyo3(signature = (net, table_mb=64, selective=true))]
-    fn new(net: Option<Py<RustEngine>>, table_mb: usize, selective: bool) -> Self {
-        let fast = net.as_ref().map(|n| &n.get().net).filter(|n| n.is_quantized());
-        let fast = fast.and_then(FastNet::new);
-        DeepEngine { net, fast, table_mb, selective, engine: Mutex::new(None) }
+    #[pyo3(signature = (net, table_mb=64, selective=true, portable=false))]
+    fn new(
+        net: Option<(PyBackedBytes, PyBackedBytes, PyBackedBytes, PyBackedBytes)>,
+        table_mb: usize, selective: bool, portable: bool,
+    ) -> PyResult<Self> {
+        fn shorts(bytes: &[u8]) -> Vec<i16> {
+            bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+        }
+        fn longs(bytes: &[u8]) -> Vec<i64> {
+            bytes.chunks_exact(8).map(|b| i64::from_le_bytes(b.try_into().unwrap())).collect()
+        }
+        let net = match net {
+            Some((inputs, bias, outputs, output_bias)) => Some(
+                ValueNet::new(
+                    &shorts(&inputs), &shorts(&bias), &shorts(&outputs), &longs(&output_bias), portable,
+                )
+                .ok_or_else(|| PyValueError::new_err("the net's weights have the wrong size or are too large"))?,
+            ),
+            None => None,
+        };
+        Ok(DeepEngine { net, table_mb, selective, engine: Mutex::new(None) })
     }
 
     //Forgets everything earlier searches learned.
@@ -351,15 +366,9 @@ impl DeepEngine {
             let mut each = |i| reports.depth(i);
             let each: Option<&mut dyn FnMut(ab::Iteration)> =
                 if listening { Some(&mut each) } else { None };
-            self.with(|engine| match (&self.fast, &self.net) {
-                (Some(net), _) => {
-                    engine.best_move(&Mixed(net), &board, &history, max_depth, movetime_s, each)
-                }
-                (None, Some(net)) => {
-                    let net = Mixed(&net.get().net);
-                    engine.best_move(&net, &board, &history, max_depth, movetime_s, each)
-                }
-                _ => engine.best_move(&Classic, &board, &history, max_depth, movetime_s, each),
+            self.with(|engine| match &self.net {
+                Some(net) => engine.best_move(net, &board, &history, max_depth, movetime_s, each),
+                None => engine.best_move(&Classic, &board, &history, max_depth, movetime_s, each),
             })
         });
         Ok((r.best_uci, r.score, r.nodes, r.depth))
@@ -380,10 +389,9 @@ impl DeepEngine {
             Ok(eval.eval(&state, &board))
         }
         let board = parse_board(fen)?;
-        match (&self.fast, &self.net) {
-            (Some(net), _) => walk(&Mixed(net), board, &moves),
-            (None, Some(net)) => walk(&Mixed(&net.get().net), board, &moves),
-            _ => walk(&Classic, board, &moves),
+        match &self.net {
+            Some(net) => walk(net, board, &moves),
+            None => walk(&Classic, board, &moves),
         }
     }
 
@@ -393,10 +401,9 @@ impl DeepEngine {
     ) -> PyResult<(i32, u64)> {
         let board = parse_board(fen)?;
         Ok(py.detach(|| {
-            self.with(|engine| match (&self.fast, &self.net) {
-                (Some(net), _) => engine.value(&Mixed(net), &board, &history, depth),
-                (None, Some(net)) => engine.value(&Mixed(&net.get().net), &board, &history, depth),
-                _ => engine.value(&Classic, &board, &history, depth),
+            self.with(|engine| match &self.net {
+                Some(net) => engine.value(net, &board, &history, depth),
+                None => engine.value(&Classic, &board, &history, depth),
             })
         }))
     }

@@ -3,17 +3,19 @@
 #extension is not built. Runnable with pytest, or directly:
 #`python test_rust_deep.py`
 
+import copy
 import math
 import random
 
 import chess
 import cozy_chess as cc
 
-from common import from_uci
-from nnue import deep, rust_deep, rust_engine
-from test_rust_alphabeta import NET, POSITIONS
+from common import from_uci, to_uci
+from nnue import deep, rust_deep, valuenet
+from test_rust_alphabeta import POSITIONS
 
 TABLE_MB = 1
+NET = valuenet.make_random_net()
 
 
 def _skip():
@@ -23,19 +25,73 @@ def _skip():
 #Both searches, each with its own memory, called with (fen, depth, history) and
 #returning (move, score, nodes, depth reached)
 def _pair(selective=True):
-    evaluator, ours = deep.MixedEval(NET), deep.Engine(TABLE_MB, selective)
-    base = rust_engine.make_engine(NET, quant=False, tree_reuse=False)
-    theirs = rust_deep.salmon_nnue_rs.DeepEngine(base, TABLE_MB, selective)
+    ours = deep.Engine(TABLE_MB, selective)
+    theirs = rust_deep.make_engine(NET, TABLE_MB, selective)
 
     def python(fen, depth, history=()):
         board = cc.Board.from_fen(fen)
-        move, score, reached = deep.search(board, depth, math.inf, evaluator, ours, history)
+        move, score, reached = deep.search(board, depth, math.inf, NET, ours, history)
         return deep.to_uci(board, move) if move else "0000", score, deep.nodes, reached
 
     def rust(fen, depth, history=()):
         return theirs.search(fen, [int(h) for h in history], depth, math.inf)
 
     return python, rust
+
+
+#The network, carried along move by move: Python, Rust and Rust without AVX2 must
+#agree exactly with one another and with a fresh start.
+def test_same_evaluation():
+    if not rust_deep.AVAILABLE:
+        return _skip()
+    engines = [rust_deep.make_engine(NET, TABLE_MB, portable=p) for p in (False, True)]
+    rng, scores = random.Random(4), set()
+    starts = [cc.Board().fen(), "r3k2r/1P4P1/8/3pP3/3Pp3/8/1p4p1/R3K2R w KQkq d6 0 1"]
+    for game in range(20):
+        fen, moves = starts[game % 2], []
+        board = cc.Board.from_fen(fen)
+        sums = NET.root(board)
+        for _ in range(80):
+            legal = list(board.generate_moves())
+            if not legal:
+                break
+            move, after = rng.choice(legal), copy.copy(board)
+            moves.append(to_uci(board, move))
+            after.play(move)
+            sums, board = NET.child(sums, board, move, after), after
+            score = NET.eval(sums, board)
+            scores.add(score)
+            assert score == NET.eval(NET.root(board), board), f"{fen} {moves}"
+            assert [e.eval_after(fen, moves) for e in engines] == [score] * 2, f"{fen} {moves}"
+    assert min(scores) < -50 and max(scores) > 50
+
+
+#Weights that could overflow the 16- and 32-bit arithmetic are refused
+def test_refuses_unusable_weights():
+    if not rust_deep.AVAILABLE:
+        return _skip()
+    for name, value in (("inputs", 961), ("bias", -961), ("outputs", 1015)):
+        net = valuenet.make_random_net()
+        getattr(net, name).flat[7] = value
+        try:
+            rust_deep.make_engine(net)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {name} of {value}")
+
+
+#The largest weights allowed, on the fullest board, still give Python's score
+def test_largest_weights():
+    if not rust_deep.AVAILABLE:
+        return _skip()
+    net = valuenet.make_random_net()
+    net.inputs[:], net.bias[:], net.outputs[:] = 960, 960, 1014
+    board = cc.Board()
+    for portable in (False, True):
+        for sign in (1, -1):
+            net.outputs[:] = sign * 1014
+            engine = rust_deep.make_engine(net, portable=portable)
+            assert engine.eval_after(board.fen(), []) == net.eval(net.root(board), board) == sign * 10000
 
 
 def test_same_search():

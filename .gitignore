@@ -7,6 +7,8 @@ gauntlet_results*-pgn/
 h2h_results-pgn/
 data/
 rust/target/
+nnue/training/deep/target/
 *.so
 nets/salmon_nnue_dev.npz
+nets/deep_salmon_dev.npz
 nets/smoke.npz

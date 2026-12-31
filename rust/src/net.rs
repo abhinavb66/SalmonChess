@@ -194,38 +194,8 @@ impl Net {
         Ok(Net { ft_w, ft_b, l1_w_t, l1_b, v_w, v_b, p_w_t, p_b, quant })
     }
 
-    pub fn ft_col(&self, feature: usize) -> &[f32] {
+    fn ft_col(&self, feature: usize) -> &[f32] {
         &self.ft_w[feature * ACC..feature * ACC + ACC]
-    }
-
-    pub fn ft_bias(&self) -> &[f32] {
-        &self.ft_b
-    }
-
-    //The L1 rows in int8 with their scales, as `quant` uses them.
-    pub fn quantized_l1(&self) -> (Vec<[i8; CONCAT]>, Vec<f32>) {
-        let rows = quantize_rows(&self.l1_w_t);
-        (rows.w, rows.scale)
-    }
-
-    pub fn l1_rows(&self) -> &[[f32; CONCAT]] {
-        &self.l1_w_t
-    }
-
-    pub fn l1_bias(&self) -> &[f32] {
-        &self.l1_b
-    }
-
-    pub fn value_weights(&self) -> &[f32] {
-        &self.v_w
-    }
-
-    pub fn value_bias(&self) -> f64 {
-        self.v_b
-    }
-
-    pub fn is_quantized(&self) -> bool {
-        self.quant.is_some()
     }
 
     //Value in (0,1) from stm's view + the clipped 512 concat (stm-first).

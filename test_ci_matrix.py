@@ -33,7 +33,7 @@ def test_salmon_nnue_pure_own_files_touch_only_it():
     assert matrix.engines_touched(["nnue/rust_alphabeta.py"]) == ["pure"]
 
 def test_deepsalmon_own_files_touch_only_it():
-    for p in ("DeepSalmon.py", "nnue/deep.py", "nnue/rust_deep.py"):
+    for p in ("DeepSalmon.py", "nnue/deep.py", "nnue/rust_deep.py", "nnue/valuenet.py", "nets/deep_salmon_v1.npz"):
         assert matrix.engines_touched([p]) == ["deep"], p
 
 #SalmonNNUEPure borrows minimax's helpers, eval's piece values and SalmonNNUE's net
@@ -41,7 +41,7 @@ def test_shared_files_touch_every_engine_using_them():
     assert matrix.engines_touched(["minimax.py"]) == ["salmon", "pure"]
     assert matrix.engines_touched(["eval.py"]) == ["salmon", "pure", "deep"]
     for p in ("SalmonNNUE.py", "nnue/network.py", "nnue/rust_engine.py", "nets/salmon_nnue_v3.npz", "nets/README.md"):
-        assert matrix.engines_touched([p]) == ["nnue", "pure", "deep"], p
+        assert matrix.engines_touched([p]) == ["nnue", "pure"], p
 
 def test_docs_and_training_touch_no_engine():
     assert matrix.engines_touched(["README.md", "CLAUDE.md", "UI/server.py",
