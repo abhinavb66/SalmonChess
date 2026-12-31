@@ -1,12 +1,10 @@
-//Positions from DeepSalmon's own searches, labelled by a short Stockfish search.
-//People's games hardly ever contain the lopsided positions a search visits all the
+//Positions from DeepSalmon's own searches, still without values: label/ gives them
+//Stockfish's. Games hardly ever contain the lopsided positions a search visits all the
 //time, and a network that hasn't seen them plays far worse than its error on games
 //suggests.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,17 +12,15 @@ use std::time::{Duration, Instant, SystemTime};
 use cozy_chess::{Board, Move};
 
 use crate::ab::Evaluator;
-use crate::data::{find_move, is_quiet, value_of, Position, Rng, Writer, UNKNOWN};
+use crate::data::{find_move, Position, Rng, Writer, UNKNOWN};
 use crate::deep::Engine;
 use crate::uci;
 use crate::valuenet::ValueNet;
 use crate::weights;
 
 const DEPTH: u32 = 7;           //of DeepSalmon's searches
-const LABEL_DEPTH: u32 = 5;     //of Stockfish's
-const SAMPLE: u64 = 45;         //one evaluated position in this many is kept
+const SAMPLE: u64 = 16;         //one evaluated position in this many is kept
 const DECIDED: i32 = 1500;
-const MATE: i32 = 3000;         //centipawns that stand for mate
 
 //The network, noting some of the positions it is asked about.
 struct Sampler<'a> {
@@ -49,51 +45,6 @@ impl Evaluator for Sampler<'_> {
             boards.push(board.clone());
         }
         self.net.eval(state, board)
-    }
-}
-
-struct Stockfish {
-    process: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-}
-
-impl Stockfish {
-    fn start() -> Stockfish {
-        let path = std::env::var("STOCKFISH_PATH").unwrap_or("/usr/games/stockfish".to_string());
-        let mut process = Command::new(&path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|e| panic!("{path}: {e}"));
-        let input = process.stdin.take().unwrap();
-        let output = BufReader::new(process.stdout.take().unwrap());
-        Stockfish { process, input, output }
-    }
-
-    //The score for the side to move and the best move.
-    fn label(&mut self, board: &Board) -> Option<(i32, Move)> {
-        writeln!(self.input, "position fen {board}\ngo depth {LABEL_DEPTH}").unwrap();
-        let mut score = None;
-        loop {
-            let mut line = String::new();
-            assert!(self.output.read_line(&mut line).unwrap() > 0, "Stockfish stopped");
-            let words: Vec<&str> = line.split_whitespace().collect();
-            if words.first() == Some(&"bestmove") {
-                return Some((score?, find_move(board, words[1])?));
-            }
-            if let Some(i) = words.iter().position(|&w| w == "score") {
-                let value: i32 = words[i + 2].parse().unwrap();
-                score = Some(if words[i + 1] == "cp" { value } else { MATE * value.signum() });
-            }
-        }
-    }
-}
-
-impl Drop for Stockfish {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
     }
 }
 
@@ -135,25 +86,21 @@ pub fn collect(out: &str, weights: &str, minutes: f64) {
                 let mut pen = writer.pen(rng.below(u64::MAX));
                 let noted = RefCell::new((Rng(rng.below(u64::MAX)), Vec::new()));
                 let sampler = Sampler { net, noted };
-                let (mut stockfish, mut done) = (Stockfish::start(), HashSet::new());
+                let mut done = HashSet::new();
                 while Instant::now() < end {
                     play(&sampler, &mut rng);
                     let boards = std::mem::take(&mut sampler.noted.borrow_mut().1);
-                    let mut found = Vec::new();
+                    let mut new = 0;
                     for board in boards {
-                        if !board.checkers().is_empty() || !done.insert(board.hash()) {
-                            continue;
-                        }
-                        if let Some((score, best)) = stockfish.label(&board) {
-                            if is_quiet(&board, best) {
-                                found.push(Position::from_board(&board, value_of(score), UNKNOWN));
-                            }
+                        //Checks are searched on, not evaluated.
+                        if board.checkers().is_empty() && done.insert(board.hash()) {
+                            pen.write(Position::from_board(&board, 0, UNKNOWN));
+                            new += 1;
                         }
                     }
-                    let total = kept.fetch_add(found.len() as u64, Relaxed) + found.len() as u64;
-                    found.into_iter().for_each(|position| pen.write(position));
+                    let total = kept.fetch_add(new, Relaxed) + new;
                     let games = games.fetch_add(1, Relaxed) + 1;
-                    if games % 200 == 0 {
+                    if games % 2000 == 0 {
                         println!("{games} games, {total} positions");
                     }
                 }

@@ -7,15 +7,17 @@ side to move can expect:
 - **Published positions**: billions from the games Stockfish and Leela train on, scored
   by a strong Leela network (Open Database License). Only the files with `.q` in their
   names, whose scores are expected results.
-- **DeepSalmon's own searches**, labelled by a depth-5 Stockfish search. A search spends
-  much of its time in lopsided positions that games between people hardly ever contain.
+- **DeepSalmon's own searches**, scored by Stockfish 17.1's evaluation. A search spends
+  much of its time in lopsided positions that games hardly ever contain. A network
+  trained on 500M of the published positions alone lost to one trained on 43M from
+  searches by 52 Elo.
 - **People's games**, from Lichess's public evaluations (CC0).
 
-All keep only quiet positions: not in check, and the best move is no capture or
-promotion. A folder of positions takes 32 bytes for each, in random order.
+None are in check, and in the other two kinds the best move is no capture or promotion.
+A folder of positions takes 32 bytes for each, in random order.
 
-You need Rust, `zstd` or `curl`, and Stockfish for the second kind (`STOCKFISH_PATH`,
-default `/usr/games/stockfish`). From this folder:
+You need Rust and `curl`, and `make` and `g++` for the second kind: `label/build.sh`
+downloads Stockfish's source and compiles its evaluation. From this folder:
 
 ```
 cargo build --release
@@ -27,9 +29,12 @@ HF=https://huggingface.co/datasets
 curl -sL $HF/xushawn/test80-bt4-relabel/resolve/main/test80-2024-01-jan-2tb7p.min-v2.v6.relabel-BT4-tf13tune-histfix.q.binpack \
   | $T binpack $D/t80 9 2000
 
-# 2. DeepSalmon's searches, here for an hour
+# 2. DeepSalmon's searches: about 10M positions a minute on 4 cores, then as long again
+#    to score them
+label/build.sh
 (cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v2.npz data/now.bin)
-$T search $D/search $D/now.bin 60
+$T search $D/search $D/now.bin 10
+label/label $D/search
 
 # 3. People's games
 curl -L $HF/Lichess/chess-position-evaluations/resolve/main/data/data_0000.parquet -o $D/0.parquet
@@ -43,8 +48,9 @@ SALMON_DEEP_NET=nets/deep_salmon_dev.npz python3 DeepSalmon.py
 ```
 
 Each output folder must be new. `--result 0.2` makes the game's result a fifth of the
-target, where it is known. `sizes` compares how large networks' evaluations are: the
-search's margins assume the size they have now (`SCALE` in `train.rs`).
+target, where it is known. `compare` measures networks on a folder: their errors, and how
+large their evaluations are. The search's margins assume the size they have now (`SCALE`
+in `train.rs`).
 
 More positions from searches have helped every time so far, best made with the newest
 net.
