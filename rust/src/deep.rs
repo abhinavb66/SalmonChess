@@ -50,21 +50,12 @@ fn unpack(mv: u16) -> Option<Move> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 enum Bound {
+    None,                   //an empty entry
     Lower,
     Upper,
     Exact,
-}
-
-#[derive(Clone, Copy)]
-struct Entry {
-    key: u64,
-    value: i16,
-    eval: i16,
-    mv: u16,
-    depth: u8,
-    age: u8,
-    bound: Bound,
 }
 
 impl Bound {
@@ -74,53 +65,150 @@ impl Bound {
             Bound::Exact => true,
             Bound::Lower => value >= beta,
             Bound::Upper => value <= alpha,
+            Bound::None => false,
         }
     }
 }
 
-const EMPTY: Entry =
-    Entry { key: 0, value: 0, eval: 0, mv: 0, depth: 0, age: 0, bound: Bound::Upper };
-const WAYS: usize = 4;
+#[derive(Clone, Copy)]
+struct Entry {
+    key: u32,               //the half of the hash that doesn't choose the bucket
+    value: i16,
+    eval: i16,
+    mv: u16,
+    depth: u8,
+    age: u8,                //x 4, + the bound
+}
+
+impl Entry {
+    fn bound(&self) -> Bound {
+        [Bound::None, Bound::Lower, Bound::Upper, Bound::Exact][self.age as usize & 3]
+    }
+}
+
+const WAYS: usize = 5;
+
+//As large as a cache line, so that looking a position up waits for memory once.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Bucket([Entry; WAYS]);
+
+//The table's memory, all zeros (empty entries) at first. On Linux it asks for large
+//pages: looking up where a small one is takes about as long as reading it.
+struct Buckets {
+    start: std::ptr::NonNull<Bucket>,
+    layout: std::alloc::Layout,
+}
+
+//Safety: it owns its memory, like a Box.
+unsafe impl Send for Buckets {}
+unsafe impl Sync for Buckets {}
+
+impl Buckets {
+    fn new(count: usize) -> Self {
+        const LARGE_PAGE: usize = 2 << 20;
+        let size = count * std::mem::size_of::<Bucket>();
+        let layout = std::alloc::Layout::from_size_align(size, LARGE_PAGE).unwrap();
+        //Safety: the size isn't 0, and an Entry of zeros is valid. The advice changes no
+        //contents, and it doesn't matter if it isn't taken.
+        unsafe {
+            let memory = std::alloc::alloc_zeroed(layout);
+            let Some(start) = std::ptr::NonNull::new(memory as *mut Bucket) else {
+                std::alloc::handle_alloc_error(layout)
+            };
+            #[cfg(target_os = "linux")]
+            {
+                extern "C" {
+                    fn madvise(start: *mut u8, size: usize, advice: i32) -> i32;
+                }
+                const MADV_HUGEPAGE: i32 = 14;
+                madvise(memory, size, MADV_HUGEPAGE);
+            }
+            Buckets { start, layout }
+        }
+    }
+}
+
+impl Drop for Buckets {
+    fn drop(&mut self) {
+        unsafe { std::alloc::dealloc(self.start.as_ptr() as *mut u8, self.layout) }
+    }
+}
+
+impl std::ops::Deref for Buckets {
+    type Target = [Bucket];
+
+    fn deref(&self) -> &[Bucket] {
+        let count = self.layout.size() / std::mem::size_of::<Bucket>();
+        unsafe { std::slice::from_raw_parts(self.start.as_ptr(), count) }
+    }
+}
+
+impl std::ops::DerefMut for Buckets {
+    fn deref_mut(&mut self) -> &mut [Bucket] {
+        let count = self.layout.size() / std::mem::size_of::<Bucket>();
+        unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), count) }
+    }
+}
 
 //A fixed-size table of positions that is kept from one turn to the next. A full
 //bucket loses its shallowest entry, counting each turn of age as some depth.
 struct Table {
-    buckets: Vec<[Entry; WAYS]>,
-    age: u8,
+    buckets: Buckets,
+    age: u8,                //of 64, x 4
 }
 
 impl Table {
     fn new(mb: usize) -> Self {
-        let size = std::mem::size_of::<[Entry; WAYS]>();
-        let count = (mb.max(1) << 20) / size;
-        Table { buckets: vec![[EMPTY; WAYS]; 1 << count.ilog2()], age: 0 }
+        let count = (mb.max(1) << 20) / std::mem::size_of::<Bucket>();
+        Table { buckets: Buckets::new(1 << count.ilog2()), age: 0 }
+    }
+
+    fn next_turn(&mut self) {
+        self.age = self.age.wrapping_add(4);
     }
 
     fn bucket(&self, key: u64) -> usize {
         key as usize & (self.buckets.len() - 1)
     }
 
+    //Starts loading a position's bucket.
+    #[inline(always)]
+    fn prefetch(&self, key: u64) {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+            _mm_prefetch(self.buckets.as_ptr().add(self.bucket(key)) as *const i8, _MM_HINT_T0);
+        }
+    }
+
     fn get(&self, key: u64) -> Option<Entry> {
-        self.buckets[self.bucket(key)].iter().find(|e| e.key == key).copied()
+        let half = (key >> 32) as u32;
+        self.buckets[self.bucket(key)].0.iter().find(|e| e.key == half && e.age & 3 != 0).copied()
     }
 
     fn store(&mut self, key: u64, depth: i32, value: i32, eval: i32, mv: u16, bound: Bound) {
-        let (i, age) = (self.bucket(key), self.age);
-        let bucket = &mut self.buckets[i];
+        let (i, age, half) = (self.bucket(key), self.age, (key >> 32) as u32);
+        let bucket = &mut self.buckets[i].0;
         let mut entry = Entry {
-            key, value: value as i16, eval: eval as i16, mv, depth: depth.min(255) as u8, age, bound,
+            key: half, value: value as i16, eval: eval as i16, mv, depth: depth.min(255) as u8,
+            age: age | bound as u8,
         };
-        if let Some(old) = bucket.iter_mut().find(|e| e.key == key) {
+        if let Some(old) = bucket.iter_mut().find(|e| e.key == half && e.age & 3 != 0) {
             if entry.mv == 0 {
                 entry.mv = old.mv;
             }
-            if bound == Bound::Exact || old.age != age || depth + 3 >= old.depth as i32 {
+            if bound == Bound::Exact || old.age & !3 != age || depth + 3 >= old.depth as i32 {
                 *old = entry;
             }
             return;
         }
         let worth = |e: &Entry| {
-            if e.key == 0 { i32::MIN } else { e.depth as i32 - 8 * age.wrapping_sub(e.age) as i32 }
+            if e.age & 3 == 0 {
+                i32::MIN
+            } else {
+                e.depth as i32 - 2 * (age.wrapping_sub(e.age & !3) as i32)
+            }
         };
         *bucket.iter_mut().min_by_key(|e| worth(e)).unwrap() = entry;
     }
@@ -296,10 +384,15 @@ struct Search<'a, E: Evaluator> {
     fresh: bool,                //whether it is from the depth being searched
 }
 
+//Castling, by the king taking its own rook, is not one.
+#[inline(always)]
 fn is_capture(board: &Board, mv: Move) -> bool {
-    uci::is_capture(board, mv) && !uci::is_castling(board, mv)
+    board.colors(!board.side_to_move()).has(mv.to)
+        || mv.from.file() != mv.to.file() && !board.occupied().has(mv.to)
+            && board.pieces(Piece::Pawn).has(mv.from)
 }
 
+#[inline(always)]
 fn is_quiet(board: &Board, mv: Move) -> bool {
     mv.promotion.is_none() && !is_capture(board, mv)
 }
@@ -493,6 +586,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let (here, next) = (&above[ply], &mut below[0]);
         next.board.clone_from(&here.board);
         next.board.play_unchecked(mv);
+        self.engine.table.prefetch(next.board.hash());
         next.mv = Some(mv);
         next.moved = here.board.piece_on(mv.from).map(|p| (p, mv.to));
         next.ready = false;
@@ -630,11 +724,13 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
         let selective = self.engine.selective;
         let in_check = !self.line[ply].board.checkers().is_empty();
-        if !self.has_move(ply) {
-            return if in_check { ply as i32 - MATE } else { 0 };
+        //Being mated shows below, when no move is found. Stalemate is only looked for
+        //where it is likely, as this takes time.
+        if !in_check && (!selective || !has_pieces(&self.line[ply].board)) && !self.has_move(ply) {
+            return 0;
         }
         if self.drawn(ply) {
-            return 0;
+            return if in_check && !self.has_move(ply) { ply as i32 - MATE } else { 0 };
         }
         if ply >= MAX_PLY {
             return self.evaluate(ply);
@@ -644,7 +740,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let hit = if selective { self.engine.table.get(key) } else { None };
         if let (Some(e), true) = (hit, beta - alpha == 1) {
             let value = search_score(e.value as i32, ply);
-            if e.bound.proves(value, alpha, beta) {
+            if e.bound().proves(value, alpha, beta) {
                 return value;
             }
         }
@@ -659,7 +755,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             best = self.adjusted(ply, raw);
             if let Some(e) = hit {
                 let value = search_score(e.value as i32, ply);
-                if e.bound.proves(value, best, best + 1) {
+                if e.bound().proves(value, best, best + 1) {
                     best = value;
                 }
             }
@@ -701,6 +797,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
             }
         }
+        if best == -INF {
+            return ply as i32 - MATE;
+        }
         if selective {
             let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
             self.engine.table.store(key, 0, table_score(best, ply), raw, best_move, bound);
@@ -733,7 +832,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let hit = if excluded == 0 { self.engine.table.get(key) } else { None };
         let table_value = hit.map_or(NONE, |e| search_score(e.value as i32, ply));
         if let (Some(e), true) = (hit, selective && ply > 0 && !pv) {
-            if e.depth as i32 >= depth && e.bound.proves(table_value, alpha, beta) {
+            if e.depth as i32 >= depth && e.bound().proves(table_value, alpha, beta) {
                 return table_value;
             }
         }
@@ -761,7 +860,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
 
         if selective && !pv && !in_check && excluded == 0 && beta.abs() < MATE_THRESHOLD {
             //The table may know better than the static evaluation.
-            let known = hit.is_some_and(|e| e.bound.proves(table_value, eval, eval + 1));
+            let known = hit.is_some_and(|e| e.bound().proves(table_value, eval, eval + 1));
             let estimate = if known { table_value } else { eval };
 
             //So far ahead that a few quiet moves won't change it.
@@ -784,6 +883,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             {
                 let reduction = 3 + depth / 3 + ((estimate - beta) / 200).min(3);
                 let next = self.line[ply].board.null_move().unwrap();
+                self.engine.table.prefetch(next.hash());
                 self.line[ply + 1].board = next;
                 self.line[ply + 1].mv = None;
                 self.line[ply + 1].moved = None;
@@ -835,7 +935,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         let mut extension = 0;
         if let Some(e) = hit {
             if selective && ply > 0 && depth >= 7 && e.mv != 0
-                && e.depth as i32 >= depth - 3 && e.bound != Bound::Upper
+                && e.depth as i32 >= depth - 3 && e.bound() != Bound::Upper
                 && table_value.abs() < MATE_THRESHOLD
             {
                 let target = table_value - 2 * depth;
@@ -869,7 +969,11 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 continue;
             }
             let quiet = is_quiet(&self.line[ply].board, mv);
-            let history = if quiet { self.quiet_history(ply, mv) } else { 0 };
+            let history = match order {
+                _ if !quiet => 0,
+                KILLER.. => self.quiet_history(ply, mv),
+                _ => order,
+            };
             let mut reduction =
                 self.engine.reductions[depth.min(63) as usize][(tried as usize).min(63)];
             if prune && best > -MATE_THRESHOLD {
@@ -1001,7 +1105,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             seen.push(board.hash());
             board.play_unchecked(mv);
             let next = match self.engine.table.get(board.hash()) {
-                Some(e) if e.bound != Bound::Upper => e.mv,
+                Some(e) if e.bound() != Bound::Upper => e.mv,
                 _ => return names,
             };
             if names.len() >= length as usize || seen.contains(&board.hash()) {
@@ -1067,7 +1171,7 @@ impl Engine {
         let Some(&fallback) = uci::legal_moves(board).first() else {
             return result;
         };
-        self.table.age = self.table.age.wrapping_add(1);
+        self.table.next_turn();
         let mut search = Search::new(eval, self, board, game);
         search.deadline = deadline;
         let mut best = fallback;

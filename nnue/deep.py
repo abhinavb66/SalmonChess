@@ -82,27 +82,28 @@ class Entry:
         self.depth, self.age, self.bound = depth, age, bound
 
 
-#Positions kept from one turn to the next, four to a bucket. A full bucket loses
-#its shallowest entry, counting each turn of age as some depth.
+#Positions kept from one turn to the next, five to a bucket. A full bucket loses
+#its shallowest entry, counting each turn of age as some depth. An entry holds only
+#the half of the hash that doesn't choose the bucket.
 class Table:
-    WAYS = 4
+    WAYS = 5
 
     def __init__(self, mb):
-        self.mask = (1 << ((max(mb, 1) << 20) // 96).bit_length() - 1) - 1
+        self.mask = (1 << ((max(mb, 1) << 20) // 64).bit_length() - 1) - 1
         self.buckets = {}
         self.age = 0
 
     def get(self, key):
         for e in self.buckets.get(key & self.mask, ()):
-            if e.key == key:
+            if e.key == key >> 32:
                 return e
         return None
 
     def store(self, key, depth, value, eval, move, bound):
         bucket = self.buckets.setdefault(key & self.mask, [])
-        new = Entry(key, value, eval, move, min(depth, 255), self.age, bound)
+        new = Entry(key >> 32, value, eval, move, min(depth, 255), self.age, bound)
         for i, old in enumerate(bucket):
-            if old.key == key:
+            if old.key == key >> 32:
                 new.move = move or old.move
                 if bound == EXACT or old.age != self.age or depth + 3 >= old.depth:
                     bucket[i] = new
@@ -110,7 +111,7 @@ class Table:
         if len(bucket) < self.WAYS:
             bucket.append(new)
             return
-        worth = [e.depth - 8 * (self.age - e.age & 255) for e in bucket]
+        worth = [e.depth - 8 * (self.age - e.age & 63) for e in bucket]
         bucket[worth.index(min(worth))] = new
 
 
@@ -192,6 +193,10 @@ def _noisy_gain(board, move):
 def _has_pieces(board):
     own = board.colors(board.side_to_move())
     return len(own) > len(own & (board.pieces(cc.Piece.Pawn) | board.pieces(cc.Piece.King)))
+
+
+def _has_move(board):
+    return any(True for _ in board.generate_moves())
 
 
 #Static exchange evaluation: does `move`, followed by the best series of captures
@@ -389,10 +394,12 @@ class _Search:
         self.tick()
         engine, board = self.engine, self.line[ply].board
         in_check = len(board.checkers()) > 0
-        if not any(True for _ in board.generate_moves()):
-            return ply - MATE if in_check else 0
-        if self.drawn(board):
+        #Being mated shows below, when no move is found. Stalemate is only looked for
+        #where it is likely, as this takes time.
+        if not in_check and not (engine.selective and _has_pieces(board)) and not _has_move(board):
             return 0
+        if self.drawn(board):
+            return ply - MATE if in_check and not _has_move(board) else 0
         if ply >= MAX_PLY:
             return self.evaluate(ply)
 
@@ -435,6 +442,8 @@ class _Search:
                     alpha, best_move = score, _pack(move)
                 if alpha >= beta:
                     break
+        if best == -INF:
+            return ply - MATE
         if engine.selective:
             engine.table.store(key, 0, _table_score(best, ply), raw, best_move,
                                LOWER if best >= beta else UPPER)
@@ -453,7 +462,7 @@ class _Search:
             return self.quiescence(ply, alpha, beta)
         self.tick()
         if ply > 0 and self.drawn(board):
-            mated = in_check and not any(True for _ in board.generate_moves())
+            mated = in_check and not _has_move(board)
             return ply - MATE if mated else 0
 
         pv = beta - alpha > 1
@@ -553,7 +562,9 @@ class _Search:
             if packed == excluded:
                 continue
             quiet = _is_quiet(board, move)
-            history = self.quiet_history(ply, move) if quiet else 0
+            history = 0
+            if quiet:
+                history = order if order < KILLER else self.quiet_history(ply, move)
             reduction = engine.reductions[min(depth, 63)][min(len(tried), 63)]
             if prune and best > -MATE_THRESHOLD:
                 reduced = max(depth - _div(reduction, 1024), 0)
@@ -674,7 +685,7 @@ def search(board, depth, time, evaluator, engine, history=None, info=None):
     if not legal:
         return None, 0, 0
     deadline = None if time == math.inf else _time.monotonic() + max(0.0, time)
-    engine.table.age = engine.table.age + 1 & 255
+    engine.table.age = engine.table.age + 1 & 63
     run = _Search(evaluator, engine, board, history, deadline)
     best, score, reached = legal[0], 0, 0
     for d in range(1, min(depth, MAX_PLY - 1) + 1):
