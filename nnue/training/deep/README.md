@@ -13,7 +13,9 @@ side to move can expect:
   searches by 52 Elo.
 - **People's games**, from Lichess's public evaluations (CC0).
 
-None are in check, and in the other two kinds the best move is no capture or promotion.
+None are in check, and in none is the best move a capture or promotion. That matters:
+DeepSalmon searches those moves before it trusts an evaluation, and a network trained to
+guess at them lost by 92 Elo.
 A folder of positions takes 32 bytes for each, in random order.
 
 You need Rust and `curl`, and `make` and `g++` for the second kind: `label/build.sh`

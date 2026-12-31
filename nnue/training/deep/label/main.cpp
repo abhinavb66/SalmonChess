@@ -3,7 +3,9 @@
 //                              shuffles each part: in the order they were found,
 //                              scoring is faster
 //  label <depth> raw <file>    prints the scores of a file's positions, as 16-bit numbers
-//Depth 0 is its evaluation, without a search. That can't see what is about to be taken.
+//Depth 0 is its evaluation, without a search. Otherwise positions whose best move is a
+//capture or promotion are left out: DeepSalmon searches those moves before it trusts an
+//evaluation, so its network shouldn't learn to guess at them.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -81,6 +83,7 @@ struct Scorer {
     std::unique_ptr<Engine>                engine;
     Search::LimitsType                     limits;
     Score                                  found;
+    std::string                            best;        //the best move, after a search
 
     Scorer(const NN::Networks& n, int depth) :
         networks(n), caches(std::make_unique<NN::AccumulatorCaches>(n)) {
@@ -88,7 +91,10 @@ struct Scorer {
             return;
         engine = std::make_unique<Engine>();
         engine->set_on_update_no_moves([this](const auto& info) { found = info.score; });
-        engine->set_on_update_full([this](const auto& info) { found = info.score; });
+        engine->set_on_update_full([this](const auto& info) {
+            found = info.score;
+            best  = info.pv.substr(0, info.pv.find(' '));
+        });
         engine->set_on_iter([](const auto&) {});
         engine->set_on_bestmove([](auto, auto) {});
         engine->set_on_verify_networks([](auto) {});
@@ -116,6 +122,11 @@ struct Scorer {
                                / UCIEngine::to_cp(big, position)));
     }
 };
+
+//Is a move such as e2e4 no capture or promotion? The FENs allow no en passant.
+bool is_quiet(const Record& r, const std::string& move) {
+    return move.size() == 4 && !(r.men >> (move[2] - 'a' + 8 * (move[3] - '1')) & 1);
+}
 
 //The expected result, -32000 to 32000, as data.rs's value_of reckons it.
 int16_t value_of(int score) {
@@ -167,8 +178,14 @@ int main(int argc, char* argv[]) {
             for (size_t n; (n = next++) < paths.size();)
             {
                 auto records = read(paths[n]);
-                for (Record& r : records)
+                size_t kept = 0;
+                for (Record r : records)
+                {
                     r.value = value_of(scorer.score(r));
+                    if (!depth || is_quiet(r, scorer.best))
+                        records[kept++] = r;
+                }
+                records.resize(kept);
                 std::shuffle(records.begin(), records.end(), std::mt19937_64(n));
                 std::string copy = paths[n] + ".tmp";
                 FILE*       f    = std::fopen(copy.c_str(), "wb");
