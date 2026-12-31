@@ -1,4 +1,8 @@
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
+.obsidian/
 __pycache__/
 *.pyc
 gauntlet_results*.jsonl
