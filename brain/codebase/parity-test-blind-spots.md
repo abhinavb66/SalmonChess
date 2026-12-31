@@ -12,11 +12,16 @@ planted on purpose that the parity tests missed at first:
 - **Mate distances left unadjusted in the Rust transposition table.** No position
   tested read a mate back from the table (#58).
 
+Agreement also proves nothing about a rule that no tested position reaches. With a
+random net of pure noise, DeepSalmon's tests passed without ever using its capture
+shortcut. `valuenet.make_random_net` therefore knows what the pieces are worth (#67).
+
 **So, after porting or changing a search or evaluation:**
 
-1. Plant mistakes in the Rust side, one at a time: flip a sign, shift a bound by one,
+1. Count how often the new rule fires in the tested positions. Zero means it is untested.
+2. Plant mistakes in the Rust side, one at a time: flip a sign, shift a bound by one,
    delete a line you added.
-2. Rebuild, run the parity tests and check that one fails.
-3. If none does, add a position that catches it. Then undo the mistake.
+3. Rebuild, run the parity tests and check that one fails.
+4. If none does, add a position that catches it. Then undo the mistake.
 
 Report the count in the PR ("19 of 20 caught") and explain any that got through.
