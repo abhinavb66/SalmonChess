@@ -15,10 +15,11 @@ MARKER = "<!-- engine-ci-report -->"
 _REFS = (("pr", "PR"), ("base", "main"))
 #"1 s/move" mirrors GAUNTLET_SALMON_TIME in .github/workflows/engine-ci.yml
 _TITLE = {"salmon": "Salmon (1 s/move)", "nnue": "SalmonNNUE (Rust, 1 s/move)",
-          "pure": "SalmonNNUEPure (1 s/move)"}
+          "pure": "SalmonNNUEPure (1 s/move)", "deep": "DeepSalmon (1 s/move)"}
 #(speed key, speed unit, signature key, signature label) of each engine's bench.py data
 _AB_BENCH = ("nps", "nps", "nodes", "Fixed-depth-5 node count")
 _BENCH = {"salmon": _AB_BENCH, "pure": _AB_BENCH,
+          "deep": ("nps", "nps", "nodes", "Fixed-depth-12 node count"),
           "nnue": ("sims_per_s", "sims/s", "signature", "Fixed-sims signature")}
 
 def load_gauntlet(results_dir):
@@ -73,7 +74,8 @@ def _same(pr, base):
         return "n/a"
     return "unchanged" if pr == base else "changed (main %s → PR %s)" % (base, pr)
 
-def render(engines, gauntlet_data, bench, games_per_job, sha):
+#`new` engines are not on main, so only the PR's games are planned
+def render(engines, gauntlet_data, bench, games_per_job, sha, new=()):
     if not engines:
         return MARKER + "\nNo engine changes — gauntlet and benchmark skipped.\n", True
     ok, played, planned = True, 0, 0
@@ -82,6 +84,8 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
         data = {ref: gauntlet_data.get((eng, ref), {}) for ref, _ in _REFS}
         anchors = matrix.ENGINES[eng]["anchors"]
         for ref, _ in _REFS:
+            if ref == "base" and eng in new:
+                continue
             for a in anchors:
                 n = len(data[ref].get(a, []))
                 played += n
@@ -100,7 +104,8 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
         ok = ok and bool(reps["pr"])
         sp = {ref: _spread(reps[ref], bkey) for ref, _ in _REFS}
         det = {ref: reps[ref][0].get(bname) if reps[ref] else None for ref, _ in _REFS}  #same every rep
-        base_speed = _fmt_speed(sp["base"]) if reps["base"] else "n/a (bench incompatible)"
+        why = "new engine" if eng in new else "bench incompatible"
+        base_speed = _fmt_speed(sp["base"]) if reps["base"] else "n/a (%s)" % why
         lines += ["### " + _TITLE[eng], "",
                   "| | PR | main | diff |", "|---|---|---|---|",
                   "| Elo vs Stockfish | %s | %s | %s |" % (_fmt_elo(pr), _fmt_elo(base), diff),
@@ -108,7 +113,7 @@ def render(engines, gauntlet_data, bench, games_per_job, sha):
                       unit, _fmt_speed(sp["pr"]),
                       base_speed, _speed_diff(sp["pr"], sp["base"])),
                   ""]
-        for ref, label in _REFS:
+        for ref, label in _REFS[:1] if eng in new else _REFS:
             lines.append("%s per anchor: %s  " % (label, " · ".join(
                 "%d %g/%d" % (a, sum(data[ref].get(a, [])), len(data[ref].get(a, [])))
                 for a in anchors)))
@@ -139,6 +144,7 @@ def _load_json(path):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--engines", required=True)
+    ap.add_argument("--new", default="[]")
     ap.add_argument("--results", required=True)
     ap.add_argument("--bench-dir", default=".")
     ap.add_argument("--sha", required=True)
@@ -146,7 +152,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     g = load_gauntlet(a.results) if os.path.isdir(a.results) else {}
     bench = load_bench(a.bench_dir)
-    md, ok = render(json.loads(a.engines), g, bench, matrix.GAMES_PER_JOB, a.sha)
+    md, ok = render(json.loads(a.engines), g, bench, matrix.GAMES_PER_JOB, a.sha,
+                    json.loads(a.new))
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(md)
     sys.exit(0 if ok else 1)

@@ -1,0 +1,15 @@
+[package]
+name = "deep-train"
+version = "0.1.0"
+edition = "2021"
+description = "Training data and trainer for DeepSalmon's network"
+
+[dependencies]
+arrow-array = "56"
+cozy-chess = "0.3.4"
+memmap2 = "0.9"
+parquet = { version = "56", default-features = false, features = ["arrow", "snap", "zstd"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

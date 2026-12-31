@@ -17,7 +17,7 @@ import SalmonPolicy
 import common
 import minimax
 import rust_minimax
-from nnue import alphabeta, mcts, network, rust_alphabeta, rust_engine
+from nnue import alphabeta, deep, mcts, network, rust_alphabeta, rust_deep, rust_engine, valuenet
 from test_rust_alphabeta import dyadic_net
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,11 +46,14 @@ def assert_legal_line(fen, pv):
 
 
 def alphabeta_searches():
-    net = dyadic_net()
+    net, deep_net = dyadic_net(), valuenet.make_random_net()
     out = [("salmon python", lambda b, **kw: minimax.bestMove(b, time=math.inf, **kw),
             lambda: minimax.nodes),
            ("pure python", lambda b, **kw: alphabeta.bestMove(b, time=math.inf, net=net, **kw),
-            lambda: alphabeta.nodes)]
+            lambda: alphabeta.nodes),
+           #a new engine each time, or the second search would remember the first
+           ("deep python", lambda b, **kw: deep.bestMove(b, time=math.inf, net=deep_net, **kw),
+            lambda: deep.nodes)]
     if rust_minimax.AVAILABLE:
         out.append(("salmon rust", lambda b, **kw: rust_minimax.bestMove(b, time=math.inf, **kw),
                     lambda: rust_minimax.nodes))
@@ -59,6 +62,11 @@ def alphabeta_searches():
         out.append(("pure rust",
                     lambda b, **kw: rust_alphabeta.bestMove(b, time=math.inf, engine=engine, **kw),
                     lambda: rust_alphabeta.nodes))
+    if rust_deep.AVAILABLE:
+        out.append(("deep rust",
+                    lambda b, **kw: rust_deep.bestMove(
+                        b, time=math.inf, engine=rust_deep.make_engine(deep_net), **kw),
+                    lambda: rust_deep.nodes))
     return out
 
 
@@ -142,8 +150,11 @@ def test_forced_mates_are_reported_as_mate():
     for name, search, _ in alphabeta_searches():
         for fen, text in ((MATE_IN_1, "mate 1"), (MATE_IN_2, "mate 2")):
             got, info = collect()
-            move = search(cc.Board.from_fen(fen), depth=6, info=info)
-            assert got[-1]["score"] == text and got[-1]["pv"][0] == move, (name, got[-1])
+            #DeepSalmon's pruning can put off a mate, or find a longer one first
+            deep = name.startswith("deep")
+            move = search(cc.Board.from_fen(fen), depth=8 if deep else 6, info=info)
+            assert got[-1]["pv"][0] == move, (name, got[-1])
+            assert got[-1]["score"] in ((text, "mate 3", "mate 4") if deep else (text,)), (name, got[-1])
     for name, search, _ in mcts_searches():
         got, info = collect()
         move = search(cc.Board.from_fen(MATE_IN_1), max_sims=3000, info=info)
@@ -152,7 +163,7 @@ def test_forced_mates_are_reported_as_mate():
 
 def test_python_and_rust_report_the_same_alphabeta_search():
     by_name = {name: search for name, search, _ in alphabeta_searches()}
-    for kind in ("salmon", "pure"):
+    for kind in ("salmon", "pure", "deep"):
         if f"{kind} rust" not in by_name:
             continue
         for fen in (QUIET, CASTLING, MATE_IN_2):
@@ -217,9 +228,10 @@ def test_policy_reports_its_probabilities():
     assert report.get("score") is None and len(report["shares"]) == 5
 
 
-ENGINES = ["Salmon.py", "SalmonNNUE.py", "SalmonNNUEPure.py", "SalmonPolicy.py"]
+ENGINES = ["Salmon.py", "SalmonNNUE.py", "SalmonNNUEPure.py", "SalmonPolicy.py",
+           "DeepSalmon.py"]
 PYTHON_ONLY = {"SALMON_ENGINE": "python", "SALMON_NNUE_ENGINE": "python",
-               "SALMON_NNUE_PURE_ENGINE": "python"}
+               "SALMON_NNUE_PURE_ENGINE": "python", "SALMON_DEEP_ENGINE": "python"}
 
 
 #Over real UCI: python-chess reads score and pv, and nothing about a search
@@ -251,11 +263,11 @@ def test_an_outdated_extension_is_not_used_silently():
     with tempfile.TemporaryDirectory() as old:
         with open(os.path.join(old, "salmon_nnue_rs.py"), "w") as f:
             f.write("def search_classic(*args): raise AssertionError\nclass RustEngine: pass\n")
-        code = ("import rust_minimax as a; from nnue import rust_engine as b, rust_alphabeta as c; "
-                "print(a.AVAILABLE, b.AVAILABLE, c.AVAILABLE)")
+        code = ("import rust_minimax as a; from nnue import rust_engine as b, rust_alphabeta as c, "
+                "rust_deep as d; print(a.AVAILABLE, b.AVAILABLE, c.AVAILABLE, d.AVAILABLE)")
         run = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True,
                              env={**os.environ, "PYTHONPATH": old}, timeout=60)
-    assert run.stdout.split() == ["False"] * 3, run
+    assert run.stdout.split() == ["False"] * 4, run
     assert run.stderr.count("out of date") == 1, run.stderr
 
 

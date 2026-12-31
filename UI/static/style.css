@@ -40,7 +40,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end}
 .board{width:100%}
 .player{display:flex;align-items:center;gap:10px;padding:6px 4px;font-size:14px;min-height:44px}
 .av{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px}
-.av.bot0{background:#3d2620;color:var(--salmon)}.av.bot1{background:#1d3b33;color:#7fe0bd}.av.bot2{background:#1f3047;color:#8ab8f5}.av.bot3{background:#33274a;color:#c3a6f5}.av.you{background:#2b313a;color:var(--muted)}
+.av.bot0{background:#3d2620;color:var(--salmon)}.av.bot1{background:#1d3b33;color:#7fe0bd}.av.bot2{background:#1f3047;color:#8ab8f5}.av.bot3{background:#33274a;color:#c3a6f5}.av.bot4{background:#3b3418;color:#f0c95c}.av.you{background:#2b313a;color:var(--muted)}
 .player .sub{color:var(--muted);font-size:12px}
 .captured{margin-left:auto;color:var(--muted);font-size:15px;letter-spacing:1px}.captured .adv{font-size:12px;letter-spacing:0}
 .thinking{color:var(--salmon);font-size:12px;display:flex;gap:6px;align-items:center}

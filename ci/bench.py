@@ -1,5 +1,5 @@
 #Speed benchmark + search signature as JSON, for the engine CI report.
-#Run: python ci/bench.py --root <checkout> --engines salmon,nnue,pure [--reps 3] --out bench.json
+#Run: python ci/bench.py --root <checkout> --engines salmon,nnue,pure,deep [--reps 3] --out bench.json
 #Imports engine modules from --root only (not bench_speed/bench_mcts: they run
 #at import time and the base checkout's copies may differ).
 
@@ -26,6 +26,7 @@ FENS = [
     "8/5pk1/4p1p1/3n3p/7P/4BPP1/5K2/8 b - - 0 40",  #bishop vs knight
 ]
 DEPTH = 5           #of the alpha-beta searches
+DEEP_DEPTH = 12     #of DeepSalmon's, which spends far fewer nodes on a depth
 NNUE_SIMS = 8000    #per position, timed
 REPS = 3
 
@@ -46,13 +47,13 @@ def cpu():
 
 
 #Fixed-depth alpha-beta: `search` is a module with bestMove and a nodes counter
-def bench_alphabeta(search, **kw):
+def bench_alphabeta(search, depth=None, **kw):
     rates, nodes = [], 0
     for _ in range(REPS):
         n = t = 0
         for b in boards():
             t0 = time.perf_counter()
-            search.bestMove(b, depth=DEPTH, time=math.inf, **kw)
+            search.bestMove(b, depth=depth or DEPTH, time=math.inf, **kw)
             t += time.perf_counter() - t0
             n += search.nodes
         rates.append(n / t)
@@ -73,6 +74,28 @@ def bench_pure():
         sys.exit("salmon_nnue_rs has no search_ab; refusing to benchmark the Python fallback")
     engine = rust_engine.make_engine(default_net(), tree_reuse=False)
     return bench_alphabeta(rust_alphabeta, engine=engine)
+
+
+#Starts every position afresh: DeepSalmon remembers earlier searches
+class _Forgetful:
+    def __init__(self, search, engine):
+        self.search, self.engine = search, engine
+
+    def bestMove(self, board, depth, time):
+        self.engine.clear()
+        self.search.bestMove(board, depth=depth, time=time, engine=self.engine)
+        self.nodes = self.search.nodes
+
+
+def bench_deep():
+    from nnue import rust_deep
+    if not rust_deep.AVAILABLE:
+        sys.exit("salmon_nnue_rs has no DeepEngine; refusing to benchmark the Python fallback")
+    import DeepSalmon
+    from nnue import valuenet
+    path = DeepSalmon._DEFAULT_NET
+    net = valuenet.ValueNet.load(path) if os.path.exists(path) else valuenet.make_random_net()
+    return bench_alphabeta(_Forgetful(rust_deep, rust_deep.make_engine(net)), DEEP_DEPTH)
 
 
 def default_net():
@@ -113,7 +136,7 @@ def main():
     global REPS
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
-    ap.add_argument("--engines", default="salmon,nnue,pure")
+    ap.add_argument("--engines", default="salmon,nnue,pure,deep")
     ap.add_argument("--reps", type=int, default=REPS)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -128,6 +151,8 @@ def main():
         out["nnue"] = bench_nnue()
     if "pure" in engines:
         out["pure"] = bench_pure()
+    if "deep" in engines:
+        out["deep"] = bench_deep()
     with open(args.out, "w") as f:
         json.dump(out, f, indent=2)
     print(json.dumps(out, indent=2))

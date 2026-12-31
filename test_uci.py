@@ -24,6 +24,7 @@ ENGINES = [
     ("SalmonNNUE.py", "SalmonNNUE"),
     ("SalmonNNUEPure.py", "SalmonNNUEPure"),
     ("SalmonPolicy.py", "SalmonPolicy"),
+    ("DeepSalmon.py", "DeepSalmon"),
 ]
 
 
@@ -100,11 +101,12 @@ def test_uci_smoke():
 
 
 #Keep the pure-Python backends covered even when the Rust extension is
-#installed (all three search engines prefer Rust otherwise).
+#installed (every engine that searches prefers Rust otherwise).
 def test_uci_smoke_python_backend():
     _smoke("Salmon.py", "Salmon", extra_env={"SALMON_ENGINE": "python"})
     _smoke("SalmonNNUE.py", "SalmonNNUE", extra_env={"SALMON_NNUE_ENGINE": "python"})
     _smoke("SalmonNNUEPure.py", "SalmonNNUEPure", extra_env={"SALMON_NNUE_PURE_ENGINE": "python"})
+    _smoke("DeepSalmon.py", "DeepSalmon", extra_env={"SALMON_DEEP_ENGINE": "python"})
 
 
 #A game through the web UI's own client: every engine must parse the move list

@@ -54,5 +54,19 @@
       "NNUE"
     ],
     "icon": "bolt"
+  },
+  {
+    "id": "deep_salmon",
+    "label": "DeepSalmon",
+    "type": "builtin",
+    "script": "DeepSalmon.py",
+    "elo": 3270,
+    "blurb": "Looks much further ahead than the others by spending little time on unpromising moves, with a network trained on people's games and its own searches.",
+    "tags": [
+      "selective search",
+      "own network",
+      "remembers between turns"
+    ],
+    "icon": "anchor"
   }
 ]

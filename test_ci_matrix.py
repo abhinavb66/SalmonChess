@@ -8,20 +8,20 @@ from ci import matrix
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "matrix.py")
 
 #The output lines the `changes` job appends to GITHUB_OUTPUT
-def _cli(diff):
+def _cli(diff, added=""):
     r = subprocess.run([sys.executable, SCRIPT], input=diff, capture_output=True,
-                       text=True, check=True, timeout=30)
+                       text=True, check=True, timeout=30, env={**os.environ, "ADDED": added})
     return dict(l.split("=", 1) for l in r.stdout.splitlines())
 
 def test_engine_files_map_to_engines():
     assert matrix.engines_touched(["Salmon.py"]) == ["salmon"]
     assert matrix.engines_touched(["nnue/mcts.py"]) == ["nnue"]
     #every engine searches in the Rust extension
-    assert matrix.engines_touched(["rust/src/lib.rs"]) == ["salmon", "nnue", "pure"]
+    assert matrix.engines_touched(["rust/src/lib.rs"]) == ["salmon", "nnue", "pure", "deep"]
     assert matrix.engines_touched(["rust_minimax.py"]) == ["salmon"]
-    assert matrix.engines_touched(["common.py"]) == ["salmon", "nnue", "pure"]
-    assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure"]
-    assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure"]
+    assert matrix.engines_touched(["common.py"]) == ["salmon", "nnue", "pure", "deep"]
+    assert matrix.engines_touched(["ci/report.py"]) == ["salmon", "nnue", "pure", "deep"]
+    assert matrix.engines_touched(["openings.txt"]) == ["salmon", "nnue", "pure", "deep"]
 
 def test_salmon_book_and_tablebase_touch_only_it():
     for p in ("book.py", "tablebase.py", "books/salmon_book.bin"):
@@ -32,10 +32,14 @@ def test_salmon_nnue_pure_own_files_touch_only_it():
     assert matrix.engines_touched(["nnue/alphabeta.py"]) == ["pure"]
     assert matrix.engines_touched(["nnue/rust_alphabeta.py"]) == ["pure"]
 
+def test_deepsalmon_own_files_touch_only_it():
+    for p in ("DeepSalmon.py", "nnue/deep.py", "nnue/rust_deep.py", "nnue/valuenet.py", "nets/deep_salmon_v1.npz"):
+        assert matrix.engines_touched([p]) == ["deep"], p
+
 #SalmonNNUEPure borrows minimax's helpers, eval's piece values and SalmonNNUE's net
-def test_files_salmon_nnue_pure_shares_touch_both_engines():
-    for p in ("minimax.py", "eval.py"):
-        assert matrix.engines_touched([p]) == ["salmon", "pure"], p
+def test_shared_files_touch_every_engine_using_them():
+    assert matrix.engines_touched(["minimax.py"]) == ["salmon", "pure"]
+    assert matrix.engines_touched(["eval.py"]) == ["salmon", "pure", "deep"]
     for p in ("SalmonNNUE.py", "nnue/network.py", "nnue/rust_engine.py", "nets/salmon_nnue_v3.npz", "nets/README.md"):
         assert matrix.engines_touched([p]) == ["nnue", "pure"], p
 
@@ -53,9 +57,19 @@ def test_matrix_shape():
     assert all(j["script"] == "SalmonNNUEPure.py" for j in matrix.gauntlet_matrix(["pure"]))
     assert matrix.gauntlet_matrix([]) == []
 
+#main can't play an engine the PR adds
+def test_a_new_engine_has_no_main_to_compare_with():
+    jobs = matrix.gauntlet_matrix(["salmon", "deep"], new=["deep"])
+    assert [j["ref"] for j in jobs if j["engine"] == "deep"] == ["pr"] * 3
+    assert len([j for j in jobs if j["engine"] == "salmon"]) == 6
+    out = _cli("DeepSalmon.py\nrust/src/deep.rs\n", added="DeepSalmon.py\nrust/src/deep.rs\n")
+    assert json.loads(out["new"]) == ["deep"]
+    assert json.loads(out["matrix"]) == matrix.gauntlet_matrix(["salmon", "nnue", "pure", "deep"], ["deep"])
+    assert _cli("DeepSalmon.py\n")["new"] == "[]"
+
 def test_cli_prints_outputs_for_a_diff():
     out = _cli("SalmonNNUEPure.py\n\n  README.md  \n")
-    assert sorted(out) == ["engines", "games", "matrix"]
+    assert sorted(out) == ["engines", "games", "matrix", "new"]
     assert out["engines"] == '["pure"]'
     assert json.loads(out["matrix"]) == matrix.gauntlet_matrix(["pure"])
     assert out["games"] == str(matrix.GAMES_PER_JOB)

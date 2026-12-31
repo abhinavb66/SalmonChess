@@ -1,8 +1,12 @@
 # Trained nets
 
-Versioned, immutable artifacts: a new net is committed as the next
-`salmon_nnue_vN.npz` alongside its predecessors, never by overwriting one.
-The engine's default is `_DEFAULT_NET` in `SalmonNNUE.py` (currently **v3**);
+Versioned, immutable artifacts: a new net is committed as the next version
+alongside its predecessors, never by overwriting one. There are two families that
+can't stand in for each other: `salmon_nnue_vN.npz` for SalmonNNUE, SalmonNNUEPure
+and SalmonPolicy, described first, and [`deep_salmon_vN.npz`](#deepsalmons-nets) for
+DeepSalmon.
+
+The default is `_DEFAULT_NET` in `SalmonNNUE.py` (currently **v3**);
 bumping it is part of committing a new net. Any version can be played
 without code changes:
 
@@ -46,3 +50,27 @@ Strength numbers are ballpark: 8 games/anchor and 10-game h2h on one idle
 16-core machine; both engines are deterministic, so h2h games can repeat.
 Elo is relative to Stockfish's `UCI_Elo` scale. Classical Salmon measures
 ~2000 on the same scale.
+
+## DeepSalmon's nets
+
+`deep_salmon_vN.npz` hold a smaller, faster kind of network without a policy head
+(`nnue/valuenet.py`), in whole numbers. The default is `_DEFAULT_NET` in
+`DeepSalmon.py` (currently **v2**), and `SALMON_DEEP_NET` plays another one:
+
+```
+SALMON_DEEP_NET=nets/deep_salmon_v1.npz python3 DeepSalmon.py
+```
+
+They learn from two kinds of positions, both scored by Stockfish: 176M from people's
+games (Lichess's public evaluations) and a growing number from DeepSalmon's own
+searches. [`nnue/training/deep/`](../nnue/training/deep/README.md) says how, and why
+both are needed.
+
+| Net | Positions from searches | Samples | Strength in the same search, 15-20 ms a move |
+|---|---|---|---|
+| `deep_salmon_v1.npz` | 24M | 600M | +162 Elo (+117 to +212, 200 games) over a net trained on 7.7M, which was itself +377 (+312 to +470, 200 games) over the average of `salmon_nnue_v3.npz` and Salmon's evaluation |
+| `deep_salmon_v2.npz` | 43M | 1000M | +39 Elo (+20 to +59, 800 games) over v1 |
+
+These are from very fast games. At 1 second a move, DeepSalmon with v2 beat the version
+with the average 56-1 with 3 draws, about +545 Elo (it also has two new search rules,
+worth about 10).

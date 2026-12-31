@@ -15,7 +15,7 @@ export const whenIdle = () => idle;
 //one colour per position in engines.json; unlisted engines stay neutral
 export const avatarClass = (engines, id) => {
   const i = engines.findIndex((e) => e.id === id);
-  return i < 0 ? "you" : "bot" + (i % 4);
+  return i < 0 ? "you" : "bot" + (i % 5);
 };
 
 const engineOf = (app, color) => {

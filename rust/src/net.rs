@@ -291,6 +291,7 @@ pub fn feature_index(perspective: Color, piece_color: Color, piece: Piece, sq: u
 }
 
 //Per-perspective first-layer activations; vals indexed [White, Black].
+#[derive(Clone)]
 pub struct Accumulator {
     pub vals: [[f32; ACC]; 2],
 }
