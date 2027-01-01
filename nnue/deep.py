@@ -26,6 +26,7 @@ NO_BOUND = 32_500               #above any score: as an upper bound it proves no
 MAX_PLY = 200
 HISTORY_LIMIT = 16_384
 CORRECTIONS = 1 << 14
+EARLY = 4                       #the first plies, whose quiet moves have a history of their own as well
 LOWER, UPPER, EXACT = range(3)
 FIRST, NOISY, KILLER, LOSING = 1 << 22, 1 << 21, 1 << 20, -(1 << 21)
 
@@ -137,7 +138,8 @@ class Engine:
 
     def clear(self):
         self.table = Table(self.table_mb)
-        self.quiet = Scores()           #(side, from, to)
+        self.quiet = Scores()           #(side, risk, from, to)
+        self.early = Scores()           #(ply, from, to), of this turn only
         self.follow = Scores()          #(plies ago, its piece, its to, piece, to)
         self.correction = Scores()      #(side, which key, key)
         self.line_correction = Scores() #the last two moves: (piece, to, piece, to)
@@ -198,6 +200,30 @@ def _has_pieces(board):
 
 def _has_move(board):
     return any(True for _ in board.generate_moves())
+
+
+#Every square the opponent of the side to move attacks
+def _attacked(board):
+    side, occupied, all = _side(board) ^ 1, board.occupied(), 0
+    color = (cc.Color.White, cc.Color.Black)[side]
+    for sq in board.colors(color):
+        piece = int(board.piece_on(sq))
+        if piece == 0:
+            all |= int(cc.get_pawn_attacks(sq, color))
+        if piece == 1:
+            all |= int(cc.get_knight_moves(sq))
+        if piece in (2, 4):
+            all |= int(cc.get_bishop_moves(sq, occupied))
+        if piece in (3, 4):
+            all |= int(cc.get_rook_moves(sq, occupied))
+        if piece == 5:
+            all |= int(cc.get_king_moves(sq))
+    return all
+
+
+#Whether a move leaves an attacked square, and whether it goes to one
+def _risk(danger, move):
+    return (danger >> int(move.from_square) & 1) * 2 + (danger >> int(move.to_square) & 1)
 
 
 #Static exchange evaluation: does `move`, followed by the best series of captures
@@ -272,6 +298,8 @@ class _Step:
         self.eval = NONE                #static evaluation, NONE in check
         self.excluded = 0               #left out while testing whether it is the only good move
         self.killers = (0, 0)
+        self.danger = 0                 #the squares the opponent attacks
+        self.reduced = 0                #how many plies less than usual this is being searched
         self.cutoffs = 0            #how many positions here had one, since two plies up began
         self.skip_quiets = False
         self.tried = []                 #the moves searched here so far
@@ -347,8 +375,11 @@ class _Search:
     #What is known about a quiet move: its own record, and its record after the
     #last two moves
     def quiet_history(self, ply, move):
-        board, to = self.line[ply].board, int(move.to_square)
-        score = self.engine.quiet[_side(board), int(move.from_square), to]
+        here, start, to = self.line[ply], int(move.from_square), int(move.to_square)
+        board = here.board
+        score = self.engine.quiet[_side(board), _risk(here.danger, move), start, to]
+        if ply < EARLY:
+            score += _div(2 * self.engine.early[ply, start, to], 1 + ply)
         piece = int(board.piece_on(move.from_square))
         for back in range(min(ply, 1) + 1):
             if moved := self.line[ply - back].moved:
@@ -429,6 +460,8 @@ class _Search:
             alpha = max(alpha, best)
         floor, best_move = best, 0
         self.line[ply].skip_quiets = False
+        if in_check:
+            self.line[ply].danger = _attacked(board)
         for move, order in self.moves(ply, hit.move if hit else 0, not in_check):
             if engine.selective and not in_check:
                 if order < 0:
@@ -436,6 +469,10 @@ class _Search:
                 hope = floor + _noisy_gain(board, move) + 200
                 if hope <= alpha and order != FIRST:
                     best = max(best, hope)
+                    continue
+                #So far behind that an even exchange doesn't help either
+                if floor + 200 <= alpha and not see_ge(board, move, 1):
+                    best = max(best, floor + 200)
                     continue
             self.play(ply, move)
             score = -self.quiescence(ply + 1, -beta, -alpha)
@@ -456,6 +493,7 @@ class _Search:
     def negamax(self, ply, depth, alpha, beta, cut):
         engine, here = self.engine, self.line[ply]
         board, excluded, selective = here.board, here.excluded, engine.selective
+        reduced_by, here.reduced = here.reduced, 0
         key = board.hash()
         if ply > 0 and not excluded and self.repeats(key):
             self.nodes += 1
@@ -491,6 +529,11 @@ class _Search:
         here.eval = eval
         improving = (not in_check and ply >= 2
                      and (self.line[ply - 2].eval == NONE or eval > self.line[ply - 2].eval))
+        #The last move was hardly looked at, yet it cost the side that played it nothing.
+        before = self.line[ply - 1].eval if ply else NONE
+        if reduced_by >= 3 and eval != NONE and before != NONE and eval <= -before:
+            depth += 1
+        here.danger = _attacked(board)
         self.line[ply + 1].killers = (0, 0)
         self.line[ply + 2].cutoffs = 0
 
@@ -545,7 +588,7 @@ class _Search:
 
         #Is the table's move the only good one? Then look at it more deeply.
         extension = 0
-        if (hit and selective and ply > 0 and depth >= 7 and hit.move and hit.depth >= depth - 3
+        if (hit and selective and ply > 0 and depth >= 6 and hit.move and hit.depth >= depth - 3
                 and hit.bound != UPPER and abs(table_value) < MATE_THRESHOLD):
             target = table_value - 2 * depth
             here.excluded = hit.move
@@ -556,7 +599,7 @@ class _Search:
             elif target >= beta:
                 return target           #even without it, another move is good enough
             elif table_value >= beta:
-                extension = -1
+                extension = -2
         if ply > 72:
             extension = min(extension, 0)
 
@@ -582,7 +625,7 @@ class _Search:
                         continue
                     #So far behind that a quiet move hardly ever makes up for it.
                     if (not in_check and reduced <= 7 and order < KILLER
-                            and eval + 110 + 85 * reduced + _div(history, 128) <= alpha):
+                            and eval + 80 + 70 * reduced + _div(history, 128) <= alpha):
                         here.skip_quiets = True
                         continue
                     if reduced <= 8 and not see_ge(board, move, -25 * reduced * reduced):
@@ -607,6 +650,7 @@ class _Search:
                     shallow = max(min(1, deeper), min(deeper, deeper - _div(reduction, 1024)))
                 #Later moves only have to be shown to be worse, which a null window does
                 #cheaply; one that isn't gets its full depth, then the full window.
+                self.line[ply + 1].reduced = deeper - shallow
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, True)
                 if score > alpha and shallow < deeper:
                     score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, not cut)
@@ -649,7 +693,8 @@ class _Search:
             return
         bonus = max(0, min(1000, 100 * depth - 60)) * sign
         piece, to = int(here.board.piece_on(move.from_square)), int(move.to_square)
-        self.engine.quiet.nudge((_side(here.board), int(move.from_square), to), bonus)
+        key = _side(here.board), _risk(here.danger, move), int(move.from_square), to
+        self.engine.quiet.nudge(key, bonus)
         if here.moved:
             self.engine.follow.nudge((0, *here.moved, piece, to), bonus)
 
@@ -666,8 +711,11 @@ class _Search:
             if not _is_quiet(board, move):
                 continue
             bonus = max(0, min(1700, 170 * depth - 100)) * (1 if move is best else -1)
-            piece, to = int(board.piece_on(move.from_square)), int(move.to_square)
-            engine.quiet.nudge((_side(board), int(move.from_square), to), bonus)
+            piece, start = int(board.piece_on(move.from_square)), int(move.from_square)
+            to = int(move.to_square)
+            engine.quiet.nudge((_side(board), _risk(here.danger, move), start, to), bonus)
+            if ply < EARLY:
+                engine.early.nudge((ply, start, to), bonus)
             for back in range(min(ply, 1) + 1):
                 if moved := self.line[ply - back].moved:
                     engine.follow.nudge((back, *moved, piece, to), bonus)
@@ -721,6 +769,7 @@ def search(board, depth, time, evaluator, engine, history=None, info=None):
         return None, 0, 0
     deadline = None if time == math.inf else _time.monotonic() + max(0.0, time)
     engine.table.age = engine.table.age + 1 & 63
+    engine.early.clear()
     run = _Search(evaluator, engine, board, history, deadline)
     best, score, reached = legal[0], 0, 0
     for d in range(1, min(depth, MAX_PLY - 1) + 1):

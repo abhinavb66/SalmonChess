@@ -298,9 +298,13 @@ type PieceTo = [[i16; 64]; 6];
 
 const CORRECTIONS: usize = 1 << 14;
 
+//The first plies, whose quiet moves have a history of their own as well
+const EARLY: usize = 4;
+
 //What earlier searches learned about moves, for ordering. Kept between turns.
 struct Memory {
-    quiet: [[[i16; 64]; 64]; 2],        //[side][from][to]
+    quiet: [[[[i16; 64]; 64]; 4]; 2],   //[side][risk][from][to]
+    early: [[[i16; 64]; 64]; EARLY],    //[ply][from][to], of this turn only
     follow: [[[PieceTo; 64]; 6]; 2],    //[one or two plies ago][its piece][its to]
     correction: [[[i16; CORRECTIONS]; 3]; 2],
     line_correction: [[PieceTo; 64]; 6],    //by the last two moves
@@ -379,6 +383,8 @@ struct Step<S> {
     eval: i32,                  //static evaluation, NONE in check
     excluded: u16,              //move left out while testing whether it is the only good one
     killers: [u16; 2],
+    danger: BitBoard,           //the squares the opponent attacks
+    reduced: i32,               //how many plies less than usual this is being searched
     cutoffs: u32,               //how many positions here had one, since two plies up began
     //Moves still to try, by stage: first the table's, then captures and
     //promotions, killers and other quiet moves, and last the losing captures.
@@ -421,7 +427,8 @@ impl Engine {
             table: Table::new(table_mb),
             keys: Keys::new(),
             memory: Box::new(Memory {
-                quiet: [[[0; 64]; 64]; 2],
+                quiet: [[[[0; 64]; 64]; 4]; 2],
+                early: [[[0; 64]; 64]; EARLY],
                 follow: [[[[[0; 64]; 6]; 64]; 6]; 2],
                 correction: [[[0; CORRECTIONS]; 3]; 2],
                 line_correction: [[[[0; 64]; 6]; 64]; 6],
@@ -481,6 +488,29 @@ fn attackers(board: &Board, sq: Square, occupied: BitBoard) -> BitBoard {
         | (get_king_moves(sq) & board.pieces(Piece::King))
         | (get_bishop_moves(sq, occupied) & (board.pieces(Piece::Bishop) | queens))
         | (get_rook_moves(sq, occupied) & (board.pieces(Piece::Rook) | queens))
+}
+
+//Every square the opponent of the side to move attacks
+fn attacked(board: &Board) -> BitBoard {
+    let (side, occupied) = (!board.side_to_move(), board.occupied());
+    let mut all = BitBoard::EMPTY;
+    for sq in board.colors(side) {
+        all |= match board.piece_on(sq).unwrap() {
+            Piece::Pawn => get_pawn_attacks(sq, side),
+            Piece::Knight => get_knight_moves(sq),
+            Piece::Bishop => get_bishop_moves(sq, occupied),
+            Piece::Rook => get_rook_moves(sq, occupied),
+            Piece::Queen => get_bishop_moves(sq, occupied) | get_rook_moves(sq, occupied),
+            Piece::King => get_king_moves(sq),
+        };
+    }
+    all
+}
+
+//Whether a move leaves an attacked square, and whether it goes to one
+#[inline(always)]
+fn risk(danger: BitBoard, mv: Move) -> usize {
+    danger.has(mv.from) as usize * 2 + danger.has(mv.to) as usize
 }
 
 //Static exchange evaluation: does `mv`, followed by the best series of captures
@@ -552,6 +582,8 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 eval: NONE,
                 excluded: 0,
                 killers: [0; 2],
+                danger: BitBoard::EMPTY,
+                reduced: 0,
                 cutoffs: 0,
                 stage: Stage::First,
                 first: 0,
@@ -678,10 +710,13 @@ impl<'a, E: Evaluator> Search<'a, E> {
     //What is known about a quiet move: its own record, and its record after the
     //last two moves.
     fn quiet_history(&self, ply: usize, mv: Move) -> i32 {
-        let board = &self.line[ply].board;
+        let Step { board, danger, .. } = &self.line[ply];
         let memory = &self.engine.memory;
-        let mut score =
-            memory.quiet[board.side_to_move() as usize][mv.from as usize][mv.to as usize] as i32;
+        let (side, from, to) = (board.side_to_move() as usize, mv.from as usize, mv.to as usize);
+        let mut score = memory.quiet[side][risk(*danger, mv)][from][to] as i32;
+        if ply < EARLY {
+            score += 2 * memory.early[ply][from][to] as i32 / (1 + ply as i32);
+        }
         let piece = board.piece_on(mv.from).unwrap();
         for back in 0..=ply.min(1) {
             if let Some((p, to)) = self.line[ply - back].moved {
@@ -845,6 +880,9 @@ impl<'a, E: Evaluator> Search<'a, E> {
         }
         let floor = best;
         let mut best_move = 0;
+        if in_check {
+            self.line[ply].danger = attacked(&self.line[ply].board);
+        }
         self.start_moves(ply, hit.map_or(0, |e| e.mv));
         while let Some((mv, score)) = self.next_move(ply, !in_check, false) {
             if selective && !in_check {
@@ -854,6 +892,11 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 if floor + noisy_gain(board, mv) + 200 <= alpha && score != FIRST {
                     best = best.max(floor + noisy_gain(board, mv) + 200);
+                    continue;
+                }
+                //So far behind that an even exchange doesn't help either
+                if floor + 200 <= alpha && !see_ge(board, mv, 1) {
+                    best = best.max(floor + 200);
                     continue;
                 }
             }
@@ -884,7 +927,8 @@ impl<'a, E: Evaluator> Search<'a, E> {
     }
 
     //`cut` marks a position where a cutoff is expected.
-    fn negamax(&mut self, ply: usize, depth: i32, mut alpha: i32, beta: i32, cut: bool) -> i32 {
+    fn negamax(&mut self, ply: usize, mut depth: i32, mut alpha: i32, beta: i32, cut: bool) -> i32 {
+        let reduced_by = std::mem::take(&mut self.line[ply].reduced);
         let key = self.line[ply].board.hash();
         let excluded = self.line[ply].excluded;
         if ply > 0 && excluded == 0 && self.repeats(key) {
@@ -939,6 +983,12 @@ impl<'a, E: Evaluator> Search<'a, E> {
         self.line[ply].eval = eval;
         let improving = !in_check && ply >= 2
             && (self.line[ply - 2].eval == NONE || eval > self.line[ply - 2].eval);
+        //The last move was hardly looked at, yet it cost the side that played it nothing.
+        let before = if ply > 0 { self.line[ply - 1].eval } else { NONE };
+        if reduced_by >= 3 && eval != NONE && before != NONE && eval <= -before {
+            depth += 1;
+        }
+        self.line[ply].danger = attacked(&self.line[ply].board);
         self.line[ply + 1].killers = [0; 2];
         self.line[ply + 2].cutoffs = 0;
 
@@ -1018,7 +1068,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         //Is the table's move the only good one? Then look at it more deeply.
         let mut extension = 0;
         if let Some(e) = hit {
-            if selective && ply > 0 && depth >= 7 && e.mv != 0
+            if selective && ply > 0 && depth >= 6 && e.mv != 0
                 && e.depth as i32 >= depth - 3 && e.bound() != Bound::Upper
                 && table_value.abs() < MATE_THRESHOLD
             {
@@ -1034,7 +1084,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 } else if target >= beta {
                     return target;      //even without it, another move is good enough
                 } else if table_value >= beta {
-                    extension = -1;
+                    extension = -2;
                 }
             }
         }
@@ -1069,7 +1119,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     }
                     //So far behind that a quiet move hardly ever makes up for it.
                     if !in_check && reduced <= 7 && order < KILLER
-                        && eval + 110 + 85 * reduced + history / 128 <= alpha
+                        && eval + 80 + 70 * reduced + history / 128 <= alpha
                     {
                         skip_quiets = true;
                         continue;
@@ -1106,6 +1156,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 //Later moves only have to be shown to be worse, which a null window does
                 //cheaply; one that isn't gets its full depth, then the full window.
+                self.line[ply + 1].reduced = deeper - shallow;
                 score = -self.negamax(ply + 1, shallow, -alpha - 1, -alpha, true);
                 if score > alpha && shallow < deeper {
                     score = -self.negamax(ply + 1, deeper, -alpha - 1, -alpha, !cut);
@@ -1176,14 +1227,14 @@ impl<'a, E: Evaluator> Search<'a, E> {
     //reply to it is good enough), or later (-1).
     fn credit(&mut self, ply: usize, depth: i32, sign: i32) {
         let Some(mv) = self.line[ply + 1].mv else { return };
-        let Step { board, moved, .. } = &self.line[ply];
+        let Step { board, moved, danger, .. } = &self.line[ply];
         if !is_quiet(board, mv) {
             return;
         }
         let bonus = (100 * depth - 60).clamp(0, 1000) * sign;
         let (side, piece) = (board.side_to_move() as usize, board.piece_on(mv.from).unwrap() as usize);
         let memory = &mut self.engine.memory;
-        nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
+        nudge(&mut memory.quiet[side][risk(*danger, mv)][mv.from as usize][mv.to as usize], bonus);
         if let Some((p, to)) = moved {
             nudge(&mut memory.follow[0][*p as usize][*to as usize][piece][mv.to as usize], bonus);
         }
@@ -1194,7 +1245,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
     fn remember(&mut self, ply: usize, depth: i32) {
         let bonus = (170 * depth - 100).clamp(0, 1700);
         let before = [self.line[ply].moved, if ply >= 1 { self.line[ply - 1].moved } else { None }];
-        let Step { board, tried, killers, .. } = &mut self.line[ply];
+        let Step { board, tried, killers, danger, .. } = &mut self.line[ply];
         let memory = &mut self.engine.memory;
         let best = *tried.list().last().unwrap();
         if !is_quiet(board, best) {
@@ -1207,7 +1258,11 @@ impl<'a, E: Evaluator> Search<'a, E> {
         for &mv in tried.list().iter().filter(|&&mv| is_quiet(board, mv)) {
             let bonus = if mv == best { bonus } else { -bonus };
             let piece = board.piece_on(mv.from).unwrap() as usize;
-            nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
+            let (from, to) = (mv.from as usize, mv.to as usize);
+            nudge(&mut memory.quiet[side][risk(*danger, mv)][from][to], bonus);
+            if ply < EARLY {
+                nudge(&mut memory.early[ply][from][to], bonus);
+            }
             for (follow, moved) in memory.follow.iter_mut().zip(before) {
                 if let Some((p, to)) = moved {
                     nudge(&mut follow[p as usize][to as usize][piece][mv.to as usize], bonus);
@@ -1292,6 +1347,7 @@ impl Engine {
             return result;
         };
         self.table.next_turn();
+        self.memory.early = [[[0; 64]; 64]; EARLY];
         let mut search = Search::new(eval, self, board, game);
         search.deadline = deadline;
         let mut best = fallback;
