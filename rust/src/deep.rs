@@ -21,6 +21,7 @@ const MATE_THRESHOLD: i32 = MATE - 1000;
 const INF: i32 = 32_001;
 const NONE: i32 = 32_002;
 const EVAL_LIMIT: i32 = 20_000;
+const NO_BOUND: i32 = 32_500;            //above any score: as an upper bound it proves nothing
 const OUTER_MATE: i32 = 1_000_000;
 const MAX_PLY: usize = 200;
 //Nodes between looks at the clock.
@@ -928,6 +929,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     Some(e) if e.eval as i32 != NONE => e.eval as i32,
                     _ => self.evaluate(ply),
                 };
+                if hit.is_none() {
+                    //only for the evaluation: this bound proves nothing
+                    self.engine.table.store(key, 0, NO_BOUND, raw, 0, Bound::Upper);
+                }
                 eval = self.adjusted(ply, raw);
             }
         }
@@ -944,7 +949,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
 
             //So far ahead that a few quiet moves won't change it.
             if depth <= 8 && estimate < MATE_THRESHOLD
-                && estimate - (60 + 70 * depth - 50 * improving as i32) >= beta
+                && estimate - (45 + 58 * depth - 50 * improving as i32) >= beta
             {
                 return (estimate + beta) / 2;
             }
@@ -1058,7 +1063,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             if prune && best > -MATE_THRESHOLD {
                 let reduced = (depth - reduction / 1024).max(0);
                 if quiet {
-                    if tried >= (6 + 2 * depth * depth) / (2 - improving as i32) {
+                    if tried >= (5 + 3 * depth * depth / 2) / (2 - improving as i32) {
                         skip_quiets = true;
                         continue;
                     }
@@ -1086,6 +1091,8 @@ impl<'a, E: Evaluator> Search<'a, E> {
                     //Replies to the other moves keep refuting them, so probably this one too.
                     reduction += if self.line[ply + 1].cutoffs > 3 { 1024 } else { 0 };
                     reduction -= history / 12;
+                    //Where the evaluation needs a large correction, little is certain.
+                    reduction -= if raw != NONE { 20 * (eval - raw).abs() } else { 0 };
                     let checks = !self.line[ply + 1].board.checkers().is_empty();
                     reduction -= if checks { 1024 } else { 0 };
                     shallow = (deeper - reduction / 1024).clamp(1.min(deeper), deeper);
@@ -1145,10 +1152,30 @@ impl<'a, E: Evaluator> Search<'a, E> {
             {
                 self.learn_correction(ply, depth, best - eval);
             }
+            if bound == Bound::Upper && ply > 0 {
+                self.credit(ply - 1, depth);
+            }
             let mv = best_move.map_or(0, pack);
             self.engine.table.store(key, depth, table_score(best, ply), raw, mv, bound);
         }
         best
+    }
+
+    //No reply to the move just played from `ply` is good enough. If it is quiet, try it
+    //earlier next time.
+    fn credit(&mut self, ply: usize, depth: i32) {
+        let Some(mv) = self.line[ply + 1].mv else { return };
+        let Step { board, moved, .. } = &self.line[ply];
+        if !is_quiet(board, mv) {
+            return;
+        }
+        let bonus = (100 * depth - 60).clamp(0, 1000);
+        let (side, piece) = (board.side_to_move() as usize, board.piece_on(mv.from).unwrap() as usize);
+        let memory = &mut self.engine.memory;
+        nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
+        if let Some((p, to)) = moved {
+            nudge(&mut memory.follow[0][*p as usize][*to as usize][piece][mv.to as usize], bonus);
+        }
     }
 
     //The last move tried caused a cutoff. If it is quiet, try it earlier next time,

@@ -22,6 +22,7 @@ MATE_THRESHOLD = MATE - 1000
 INF = MATE + 1
 NONE = MATE + 2
 EVAL_LIMIT = 20_000
+NO_BOUND = 32_500               #above any score: as an upper bound it proves nothing
 MAX_PLY = 200
 HISTORY_LIMIT = 16_384
 CORRECTIONS = 1 << 14
@@ -482,6 +483,9 @@ class _Search:
                 eval = here.eval
             else:
                 raw = hit.eval if hit and hit.eval != NONE else self.evaluate(ply)
+                if not hit:
+                    #only for the evaluation: this bound proves nothing
+                    engine.table.store(key, 0, NO_BOUND, raw, 0, UPPER)
                 eval = self.adjusted(ply, raw)
         here.eval = eval
         improving = (not in_check and ply >= 2
@@ -496,7 +500,7 @@ class _Search:
 
             #So far ahead that a few quiet moves won't change it.
             if (depth <= 8 and estimate < MATE_THRESHOLD
-                    and estimate - (60 + 70 * depth - 50 * improving) >= beta):
+                    and estimate - (45 + 58 * depth - 50 * improving) >= beta):
                 return _div(estimate + beta, 2)
             #So far behind that only captures could help.
             if depth <= 3 and estimate + 250 * depth <= alpha:
@@ -571,7 +575,7 @@ class _Search:
             if prune and best > -MATE_THRESHOLD:
                 reduced = max(depth - _div(reduction, 1024), 0)
                 if quiet:
-                    if len(tried) >= (6 + 2 * depth * depth) // (2 - improving):
+                    if len(tried) >= (5 + 3 * depth * depth // 2) // (2 - improving):
                         here.skip_quiets = True
                         continue
                     if reduced <= 8 and not see_ge(board, move, -25 * reduced * reduced):
@@ -588,6 +592,8 @@ class _Search:
                 if selective and depth >= 3 and (quiet or order < 0):
                     reduction += 1024 * (not pv) + 1024 * cut + 512 * (not improving)
                     reduction -= 1024 * (order >= KILLER) + _div(history, 12)
+                    #Where the evaluation needs a large correction, little is certain.
+                    reduction -= 20 * abs(eval - raw) if raw != NONE else 0
                     #Replies to the other moves keep refuting them, so probably this one too.
                     reduction += 1024 * (self.line[ply + 1].cutoffs > 3)
                     reduction -= 1024 * (len(self.line[ply + 1].board.checkers()) > 0)
@@ -619,9 +625,23 @@ class _Search:
             if (selective and not in_check and (best_move is None or _is_quiet(board, best_move))
                     and _proves(bound, best, eval, eval + 1) and abs(best) < MATE_THRESHOLD):
                 self.learn_correction(ply, depth, best - eval)
+            if bound == UPPER and ply > 0:
+                self.credit(ply - 1, depth)
             engine.table.store(key, depth, _table_score(best, ply), raw,
                                _pack(best_move) if best_move else 0, bound)
         return best
+
+    #No reply to the move just played from `ply` is good enough. If it is quiet, try it
+    #earlier next time.
+    def credit(self, ply, depth):
+        here, move = self.line[ply], self.line[ply + 1].move
+        if move is None or not _is_quiet(here.board, move):
+            return
+        bonus = max(0, min(1000, 100 * depth - 60))
+        piece, to = int(here.board.piece_on(move.from_square)), int(move.to_square)
+        self.engine.quiet.nudge((_side(here.board), int(move.from_square), to), bonus)
+        if here.moved:
+            self.engine.follow.nudge((0, *here.moved, piece, to), bonus)
 
     #The last move tried caused a cutoff. If it is quiet, try it earlier next time,
     #and the quiet moves tried before it later.
