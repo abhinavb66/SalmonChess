@@ -1304,7 +1304,9 @@ impl Engine {
                 }
             }
             let late = search.deadline.is_some_and(|d| Instant::now() >= d);
-            if search.stopped || late || score.abs() >= MATE_THRESHOLD {
+            //Mate within the depth searched can't be improved on. One further away may
+            //only be remembered: stopping there, turn after turn, gets no closer to it.
+            if search.stopped || late || MATE - score.abs() <= depth as i32 {
                 break;
             }
         }

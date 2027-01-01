@@ -200,6 +200,22 @@ def test_reuse_across_games():
             board.play(move)
 
 
+#A mate remembered from the turn before is no reason to stop thinking: the engine must
+#get closer to it every turn, not repeat positions that are won as well.
+def test_mates_in_won_endings():
+    if not rs:
+        return _skip()
+    for fen in ("5k2/8/R7/7K/8/8/8/8 w - - 0 1", "8/4k3/8/8/8/K4B2/5B2/8 w - - 0 1",
+                "8/Q5Pp/1K6/8/8/2k5/8/8 w - - 0 1"):
+        board, engines, hashes = chess.Board(fen), (_engine(net=None), _engine(net=None)), []
+        while not board.is_game_over(claim_draw=True):
+            lost = len(hashes) % 2
+            uci = engines[lost].search(board.fen(), hashes, 12 if lost else 99, 0.05)[0]
+            hashes.append(int(cc.Board.from_fen(board.fen()).hash()))
+            board.push_uci(uci)
+        assert board.is_checkmate(), f"{fen}: {board.outcome(claim_draw=True)}"
+
+
 #The ply cap: endless checks and a huge depth must neither crash nor hang.
 def test_deep_lines():
     if not rs:
