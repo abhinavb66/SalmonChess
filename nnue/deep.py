@@ -713,8 +713,10 @@ def search(board, depth, time, evaluator, engine, history=None, info=None):
                      pv=run.principal_variation(best, d))
             except Exception:
                 info = None             #reporting must never cost the move
+        #Mate within the depth searched can't be improved on. One further away may only
+        #be remembered: stopping there, turn after turn, gets no closer to it.
         if (stopped or (deadline is not None and _time.monotonic() >= deadline)
-                or abs(run.best[1]) >= MATE_THRESHOLD):
+                or MATE - abs(run.best[1]) <= d):
             break
     nodes = run.nodes
     return best, score, reached
