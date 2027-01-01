@@ -2,8 +2,9 @@
 //nnue/training/deep/README.md:
 //
 //  deep-train games <out dir> <parquet file>...      positions from people's games
-//  deep-train search <out dir> <weights> <minutes>   positions from DeepSalmon's searches,
-//                                                    for label/ to score
+//  deep-train search <out dir> <weights> <minutes> <dir>...   positions from DeepSalmon's
+//                                                    searches, for label/ to score. They
+//                                                    start from the positions in <dir>
 //  deep-train binpack <out dir> <one in> <millions>  Stockfish's published positions, on stdin
 //  deep-train train <weights out> --from <dir>[:share]... [--millions 600] [--result 0]
 //      [--rate 0.004] [--batch 4096] [--start <weights>]
@@ -45,8 +46,8 @@ fn main() {
     let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
     match args[..] {
         ["games", out, ref files @ ..] if !files.is_empty() => games::convert(out, files),
-        ["search", out, weights, minutes] => {
-            search::collect(out, weights, minutes.parse().expect("minutes"))
+        ["search", out, weights, minutes, ref roots @ ..] if !roots.is_empty() => {
+            search::collect(out, weights, minutes.parse().expect("minutes"), roots)
         }
         ["binpack", out, one_in, millions] => binpack::convert_stream(
             out, one_in.parse().expect("one in"), millions.parse().expect("millions"),

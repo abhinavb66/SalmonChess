@@ -31,12 +31,13 @@ HF=https://huggingface.co/datasets
 curl -sL $HF/xushawn/test80-bt4-relabel/resolve/main/test80-2024-01-jan-2tb7p.min-v2.v6.relabel-BT4-tf13tune-histfix.q.binpack \
   | $T binpack $D/t80 9 2000
 
-# 2. DeepSalmon's searches: about 10M positions a minute on 4 cores. Scoring them by
-#    searches of depth 5 takes about 2 minutes per million; depth 0 is Stockfish's bare
-#    evaluation, 200,000 a second, which can't see what is about to be taken.
+# 2. DeepSalmon's searches, each from a position of the first kind: about 9M positions a
+#    minute on 4 cores, 40 from each search. Scoring them by searches of depth 5 takes
+#    about 2 minutes per million; depth 0 is Stockfish's bare evaluation, 300,000 a
+#    second, which can't see what is about to be taken.
 label/build.sh
 (cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v2.npz data/now.bin)
-$T search $D/search $D/now.bin 10
+$T search $D/search $D/now.bin 10 $D/t80
 label/label 5 $D/search
 
 # 3. People's games
@@ -59,11 +60,14 @@ large their evaluations are. The search's margins assume the size they have now 
 in `train.rs`).
 
 More positions from searches have helped every time so far, best made with the newest
-net.
+net, as long as they come from ever more games. With the same ones again and again, a
+network learns them by heart.
 
 `train` reports the mean squared error in expected results on positions it held out, the
-last 131,072 of each folder. A lower error on searches has usually meant a stronger
-engine; a lower error on games alone has not. Only a match decides (`tools/match`): commit a net as the
+last 131,072 of each folder. They are from the same searches as the rest, so that error
+can fall while the network only learns by heart: `compare` it on a folder made on its own.
+A lower error there has usually meant a stronger engine; a lower error on games alone has
+not. Only a match decides (`tools/match`): commit a net as the
 next `nets/deep_salmon_vN.npz` if it beats the current one, and update `_DEFAULT_NET` in
 `DeepSalmon.py` and `nets/README.md`.
 

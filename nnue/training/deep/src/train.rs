@@ -359,6 +359,112 @@ fn pass(p: &[f32], positions: &[&[Position]], result: f32, mut gradient: Option<
     }
 }
 
+//A step of Adam for one parameter: changes the running means of its slope `g` and returns
+//how far to go down.
+struct Adam {
+    rate: f32,
+    unbias: [f32; 2],
+    batch: f32,
+}
+
+impl Adam {
+    #[inline(always)]
+    fn step(&self, g: f32, mean: &mut f32, square: &mut f32) -> f32 {
+        let g = g / self.batch;
+        *mean = 0.9 * *mean + 0.1 * g;
+        *square = 0.999 * *square + 0.001 * g * g;
+        self.rate * *mean * self.unbias[0] / ((*square * self.unbias[1]).sqrt() + 1e-8)
+    }
+
+    fn apply(&self, largest: f32, p: &mut [f32], mean: &mut [f32], square: &mut [f32], g: &[f32]) {
+        for (((p, mean), square), &g) in p.iter_mut().zip(mean).zip(square).zip(g) {
+            *p = (*p - self.step(g, mean, square)).clamp(-largest, largest);
+        }
+    }
+}
+
+//The inputs' weights are the sum of a part that all king zones share and one of each
+//zone's own, so that what a man is worth anywhere isn't learned eight times over. Only
+//the sum is stored: Adam's steps don't depend on where the two parts are. What it
+//remembers about the shared part comes after all the parameters, in strips as well.
+const SHARED: usize = 768 * SUMS;
+
+fn update(adam: &Adam, p: &mut [f32], mean: &mut [f32], square: &mut [f32], gradients: &mut [Gradient]) {
+    const IN_STRIP: usize = (INPUTS + 1) * STRIP;
+    const ROWS: usize = 16;             //worked on together, in every zone: they fit the cache
+    const BLOCK: usize = ROWS * STRIP;
+    let (p, later) = p.split_at_mut(W1);
+    let split = |x| {
+        let (x, later): (&mut [f32], _) = <[f32]>::split_at_mut(x, W1);
+        let (later, shared) = later.split_at_mut(PARAMETERS - W1);
+        (x, later, shared)
+    };
+    let ((mean, mean_later, mean_shared), (square, square_later, square_shared)) = (split(mean), split(square));
+
+    let mut total = vec![0f32; later.len()];
+    for gradient in gradients.iter_mut() {
+        sum_up(&mut total, &gradient.sum[W1..]);
+        gradient.sum[W1..].fill(0.0);
+    }
+    let at = B1 - W1;
+    for (range, largest) in [(0..at, LARGEST), (at..later.len(), LARGEST_LATER)] {
+        let r = || range.clone();
+        adam.apply(largest, &mut later[r()], &mut mean_later[r()], &mut square_later[r()], &total[r()]);
+    }
+
+    let threads = gradients.len();
+    let (mut sums, used): (Vec<_>, Vec<_>) =
+        gradients.iter_mut().map(|g| (g.sum[..W1].chunks_mut(IN_STRIP), &g.used)).unzip();
+    let mut work: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
+    let strips = p.chunks_mut(IN_STRIP).zip(mean.chunks_mut(IN_STRIP)).zip(square.chunks_mut(IN_STRIP));
+    let shared = mean_shared.chunks_mut(768 * STRIP).zip(square_shared.chunks_mut(768 * STRIP));
+    for (i, (strip, shared)) in strips.zip(shared).enumerate() {
+        let sums: Vec<&mut [f32]> = sums.iter_mut().map(|strips| strips.next().unwrap()).collect();
+        work[i % threads].push((strip, shared, sums));
+    }
+    thread::scope(|s| {
+        for work in work {
+            let used = &used;
+            s.spawn(move || for (((p, mean), square), (mean_shared, square_shared), mut sums) in work {
+                let mut take = |row: usize, total: &mut [f32]| {
+                    for (sum, used) in sums.iter_mut().zip(used) {
+                        if used[row] {
+                            let sum = &mut sum[row * STRIP..][..STRIP];
+                            sum_up(total, sum);
+                            sum.fill(0.0);
+                        }
+                    }
+                };
+                for first in (0..768).step_by(ROWS) {
+                    let mut totals = [[0f32; BLOCK]; ZONES];
+                    let mut shared = [0f32; BLOCK];
+                    for (zone, total) in totals.iter_mut().enumerate() {
+                        for (k, total) in total.chunks_exact_mut(STRIP).enumerate() {
+                            take(zone * 768 + first + k, total);
+                        }
+                        sum_up(&mut shared, total);
+                    }
+                    let here = mean_shared[first * STRIP..].iter_mut().zip(&mut square_shared[first * STRIP..]);
+                    for (shared, (mean, square)) in shared.iter_mut().zip(here) {
+                        *shared = adam.step(*shared, mean, square);
+                    }
+                    for (zone, total) in totals.iter().enumerate() {
+                        let at = (zone * 768 + first) * STRIP;
+                        let p = p[at..][..BLOCK].iter_mut().zip(&shared);
+                        let here = mean[at..][..BLOCK].iter_mut().zip(&mut square[at..][..BLOCK]);
+                        for (((p, shared), (mean, square)), &g) in p.zip(here).zip(total) {
+                            *p = (*p - shared - adam.step(g, mean, square)).clamp(-LARGEST, LARGEST);
+                        }
+                    }
+                }
+                let (bias, mut total) = (INPUTS * STRIP, [0f32; STRIP]);
+                take(INPUTS, &mut total);
+                adam.apply(LARGEST, &mut p[bias..], &mut mean[bias..], &mut square[bias..], &total);
+            });
+        }
+    });
+}
+
 fn mean_error(p: &[f32], source: &Source, result: f32, threads: usize) -> f64 {
     let total: f64 = thread::scope(|s| {
         let parts: Vec<_> = source.test.chunks(source.test.len().div_ceil(threads))
@@ -449,7 +555,7 @@ pub fn train(out: &str, options: &Options) {
         .collect();
 
     let mut p = to_strips(&options.start.map_or_else(initial, read));
-    let (mut mean, mut square) = (zeros(PARAMETERS), zeros(PARAMETERS));
+    let (mut mean, mut square) = (zeros(PARAMETERS + SHARED), zeros(PARAMETERS + SHARED));
     let mut gradients: Vec<_> = (0..threads).map(|_| Gradient::new()).collect();
     let steps = (options.millions * 1e6 / options.batch as f64) as usize;
     let (start, result) = (Instant::now(), options.result);
@@ -467,49 +573,15 @@ pub fn train(out: &str, options: &Options) {
             }
         });
 
-        //Adam, with the rate falling along a cosine after a short warm-up
+        //the rate falls along a cosine after a short warm-up
         let done = step as f32 / steps as f32;
         let fall = 0.5 * (1.0 + (std::f32::consts::PI * done).cos());
-        let rate = (LAST_RATE + (options.rate - LAST_RATE) * fall) * (step as f32 / 500.0).min(1.0);
-        let unbias = [0.9f32, 0.999].map(|decay| 1.0 / (1.0 - decay.powi(step as i32)));
-        const PIECE: usize = 16 * STRIP;            //fits the cache
-        let share = PARAMETERS.div_ceil(PIECE).div_ceil(threads) * PIECE;
-        let (mut sums, used): (Vec<_>, Vec<_>) =
-            gradients.iter_mut().map(|g| (g.sum.chunks_mut(share), &g.used)).unzip();
-        thread::scope(|s| {
-            let parts = p.chunks_mut(share).zip(mean.chunks_mut(share)).zip(square.chunks_mut(share));
-            for (i, ((p, mean), square)) in parts.enumerate() {
-                let mut sums: Vec<&mut [f32]> = sums.iter_mut().map(|part| part.next().unwrap()).collect();
-                let used = &used;
-                s.spawn(move || {
-                    let pieces = p.chunks_mut(PIECE).zip(mean.chunks_mut(PIECE)).zip(square.chunks_mut(PIECE));
-                    for (j, ((p, mean), square)) in pieces.enumerate() {
-                        let at = i * share + j * PIECE;
-                        let mut total = [0f32; PIECE];
-                        let total = &mut total[..p.len()];
-                        for (k, total) in total.chunks_mut(STRIP).enumerate() {
-                            let row = (at / STRIP + k) % (INPUTS + 1);
-                            for (sum, used) in sums.iter_mut().zip(used) {
-                                if at + k * STRIP >= W1 || used[row] {
-                                    let sum = &mut sum[j * PIECE + k * STRIP..][..total.len()];
-                                    sum_up(total, sum);
-                                    sum.fill(0.0);
-                                }
-                            }
-                        }
-                        for (((p, m), v), g) in p.iter_mut().zip(mean).zip(square).zip(total) {
-                            let g = *g / options.batch as f32;
-                            *m = 0.9 * *m + 0.1 * g;
-                            *v = 0.999 * *v + 0.001 * g * g;
-                            *p -= rate * *m * unbias[0] / ((*v * unbias[1]).sqrt() + 1e-8);
-                        }
-                        let (early, later) = p.split_at_mut(B1.saturating_sub(at).min(p.len()));
-                        early.iter_mut().for_each(|w| *w = w.clamp(-LARGEST, LARGEST));
-                        later.iter_mut().for_each(|w| *w = w.clamp(-LARGEST_LATER, LARGEST_LATER));
-                    }
-                });
-            }
-        });
+        let adam = Adam {
+            rate: (LAST_RATE + (options.rate - LAST_RATE) * fall) * (step as f32 / 500.0).min(1.0),
+            unbias: [0.9f32, 0.999].map(|decay| 1.0 / (1.0 - decay.powi(step as i32))),
+            batch: options.batch as f32,
+        };
+        update(&adam, &mut p, &mut mean, &mut square, &mut gradients);
         gradients.iter_mut().for_each(|g| g.used[..INPUTS].fill(false));
 
         if step % (steps / 20).max(1) == 0 || step == steps {
@@ -593,6 +665,28 @@ mod tests {
                         "parameter {i}: {slope} {}", g[i]);
             }
         }
+    }
+
+    //A slope in one king zone moves the same weight in the others half as far.
+    #[test]
+    fn zones_share_what_they_learn() {
+        let (mut p, mut mean, mut square) =
+            (zeros(PARAMETERS), zeros(PARAMETERS + SHARED), zeros(PARAMETERS + SHARED));
+        let mut gradients = [Gradient::new(), Gradient::new()];
+        let (zone, row, column) = (3, 700, STRIP + 5);
+        let at = |zone: usize, row: usize| (INPUTS + 1 + zone * 768 + row) * STRIP + column - STRIP;
+        gradients[1].sum[at(zone, row)] = -2.0;
+        gradients[1].used[zone * 768 + row] = true;
+        gradients[0].sum[B3] = 1.0;
+        let adam = Adam { rate: 0.01, unbias: [10.0, 1000.0], batch: 1.0 };
+        update(&adam, &mut p, &mut mean, &mut square, &mut gradients);
+        for other in 0..ZONES {
+            let expected = if other == zone { 0.02 } else { 0.01 };
+            assert!((p[at(other, row)] - expected).abs() < 1e-6, "zone {other}");
+        }
+        assert!((p[B3] + 0.01).abs() < 1e-6);
+        assert_eq!(p.iter().filter(|&&x| x != 0.0).count(), ZONES + 1);
+        assert!(gradients.iter().all(|g| g.sum.iter().all(|&x| x == 0.0)));
     }
 
     //The engine's integers come out within a few centipawns of the trainer's floats.
