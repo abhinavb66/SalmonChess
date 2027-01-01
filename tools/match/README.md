@@ -4,13 +4,12 @@ Plays two versions of DeepSalmon against each other, fast: both are compiled int
 program, with no Python in between, at a few games a second on four cores.
 
 ```
-python3 -m nnue.training.deep_weights nets/deep_salmon_v1.npz data/v1.bin
-python3 -m nnue.training.deep_weights nets/deep_salmon_v2.npz data/v2.bin
-tools/match/run.sh . data/v1.bin . data/v2.bin 15 1000
+python3 -m nnue.training.deep_weights nets/deep_salmon_v3.npz data/v3.bin
+tools/match/run.sh . data/v3.bin . data/new.bin 60 1000
 ```
 
-plays v2 (new) against v1 (old), both in this checkout's search, at 15 ms a move for at
-most 1,000 games. Give two checkouts (`git worktree add`) to compare searches.
+plays newly trained weights against v3, both in this checkout's search, at 60 ms a move
+for at most 1,000 games. Give two checkouts (`git worktree add`) to compare searches.
 
 - Openings are 8 or 9 random moves among those that a short search finds nearly as good
   as the best, kept if one side has a small edge. Each is played with both colours.

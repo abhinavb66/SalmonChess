@@ -36,7 +36,7 @@ curl -sL $HF/xushawn/test80-bt4-relabel/resolve/main/test80-2024-01-jan-2tb7p.mi
 #    about 2 minutes per million; depth 0 is Stockfish's bare evaluation, 300,000 a
 #    second, which can't see what is about to be taken.
 label/build.sh
-(cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v2.npz data/now.bin)
+(cd ../../.. && python3 -m nnue.training.deep_weights nets/deep_salmon_v3.npz data/now.bin)
 $T search $D/search $D/now.bin 10 $D/t80
 label/label 5 $D/search
 
