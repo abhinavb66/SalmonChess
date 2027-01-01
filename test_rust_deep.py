@@ -5,10 +5,13 @@
 
 import copy
 import math
+import os
 import random
+import tempfile
 
 import chess
 import cozy_chess as cc
+import numpy as np
 
 from common import from_uci, to_uci
 from nnue import deep, rust_deep, valuenet
@@ -79,6 +82,24 @@ def test_refuses_unusable_weights():
         except ValueError:
             continue
         raise AssertionError(f"accepted {name} of {value}")
+
+
+#A file with other arrays, like the nets of DeepSalmon 0.2 and older, is refused by name
+def test_refuses_another_shape():
+    net, path = valuenet.make_random_net(), os.path.join(tempfile.mkdtemp(), "other.npz")
+    weights = {name: getattr(net, name) for name, _, _ in valuenet.LAYOUT}
+    old = {"inputs": np.zeros((768, 512), np.int16), "bias": np.zeros(512, np.int16),
+           "outputs": np.zeros((8, 1024), np.int16), "output_bias": np.zeros(8, np.int32)}
+    for arrays in (old, {**weights, "bias": net.bias[:-1]}):
+        np.savez(path, **arrays)
+        try:
+            valuenet.ValueNet.load(path)
+        except ValueError as error:
+            assert path in str(error), error
+            continue
+        raise AssertionError(f"accepted {list(arrays)}")
+    net.save(path)
+    assert valuenet.ValueNet.load(path).to_bytes() == net.to_bytes()
 
 
 #The largest weights allowed, on the fullest board, still give Python's score

@@ -142,7 +142,14 @@ class ValueNet:
     @classmethod
     def load(cls, path):
         with np.load(path) as z:
-            return cls(**{name: z[name] for name, _, _ in LAYOUT})
+            weights = {name: z[name] for name in z.files}
+        missing = [name for name, _, _ in LAYOUT if name not in weights]
+        try:
+            if missing:
+                raise ValueError(f"it has no {', '.join(missing)}")
+            return cls(**weights)
+        except ValueError as error:
+            raise ValueError(f"{path} is not a network for this version: {error}") from None
 
 
 #Random net with a fixed seed, for tests and as a fallback without a trained one. It
