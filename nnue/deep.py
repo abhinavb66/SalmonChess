@@ -274,6 +274,7 @@ class _Step:
         self.killers = (0, 0)
         self.cutoffs = 0            #how many positions here had one, since two plies up began
         self.skip_quiets = False
+        self.tried = []                 #the moves searched here so far
 
 
 class _Search:
@@ -318,7 +319,7 @@ class _Search:
         errors = sum(table[side, i, key] for i, key in enumerate(_correction_keys(board)))
         if moves := self.last_two(ply):
             errors += self.engine.line_correction[moves]
-        return max(-EVAL_LIMIT, min(EVAL_LIMIT, raw + _div(errors, 192)))
+        return max(-EVAL_LIMIT, min(EVAL_LIMIT, raw + _div(errors, 260)))
 
     def learn_correction(self, ply, depth, error):
         board = self.line[ply].board
@@ -500,7 +501,7 @@ class _Search:
 
             #So far ahead that a few quiet moves won't change it.
             if (depth <= 8 and estimate < MATE_THRESHOLD
-                    and estimate - (45 + 58 * depth - 50 * improving) >= beta):
+                    and estimate - (30 + 46 * depth - 50 * improving) >= beta):
                 return _div(estimate + beta, 2)
             #So far behind that only captures could help.
             if depth <= 3 and estimate + 250 * depth <= alpha:
@@ -561,7 +562,8 @@ class _Search:
 
         alpha_orig, best, best_move = alpha, -INF, None
         prune = selective and ply > 0 and _has_pieces(board)
-        here.skip_quiets, tried = False, []
+        here.skip_quiets, here.tried = False, []
+        tried = here.tried
         self.path.append(key)
         for move, order in self.moves(ply, first, False):
             packed = _pack(move)
@@ -578,6 +580,11 @@ class _Search:
                     if len(tried) >= (5 + 3 * depth * depth // 2) // (2 - improving):
                         here.skip_quiets = True
                         continue
+                    #So far behind that a quiet move hardly ever makes up for it.
+                    if (not in_check and reduced <= 7 and order < KILLER
+                            and eval + 110 + 85 * reduced + _div(history, 128) <= alpha):
+                        here.skip_quiets = True
+                        continue
                     if reduced <= 8 and not see_ge(board, move, -25 * reduced * reduced):
                         continue
                 elif depth <= 8 and order < 0 and not see_ge(board, move, -100 * depth):
@@ -589,7 +596,7 @@ class _Search:
             score = -INF
             if len(tried) > 1:
                 shallow = deeper
-                if selective and depth >= 3 and (quiet or order < 0):
+                if selective and depth >= 2 and (quiet or order < 0):
                     reduction += 1024 * (not pv) + 1024 * cut + 512 * (not improving)
                     reduction -= 1024 * (order >= KILLER) + _div(history, 12)
                     #Where the evaluation needs a large correction, little is certain.
@@ -613,6 +620,9 @@ class _Search:
                         self.best, self.fresh = (move, score), True
                 if alpha >= beta:
                     self.remember(ply, depth, tried)
+                    #The move that allowed this was thought the best one: it isn't.
+                    if ply > 0 and not excluded and len(self.line[ply - 1].tried) == 1:
+                        self.credit(ply - 1, depth, -1)
                     here.cutoffs += 1
                     break
         self.path.pop()
@@ -626,18 +636,18 @@ class _Search:
                     and _proves(bound, best, eval, eval + 1) and abs(best) < MATE_THRESHOLD):
                 self.learn_correction(ply, depth, best - eval)
             if bound == UPPER and ply > 0:
-                self.credit(ply - 1, depth)
+                self.credit(ply - 1, depth, 1)
             engine.table.store(key, depth, _table_score(best, ply), raw,
                                _pack(best_move) if best_move else 0, bound)
         return best
 
-    #No reply to the move just played from `ply` is good enough. If it is quiet, try it
-    #earlier next time.
-    def credit(self, ply, depth):
+    #If the move just played from `ply` is quiet, try it earlier next time (`sign` 1, as no
+    #reply to it is good enough), or later (-1).
+    def credit(self, ply, depth, sign):
         here, move = self.line[ply], self.line[ply + 1].move
         if move is None or not _is_quiet(here.board, move):
             return
-        bonus = max(0, min(1000, 100 * depth - 60))
+        bonus = max(0, min(1000, 100 * depth - 60)) * sign
         piece, to = int(here.board.piece_on(move.from_square)), int(move.to_square)
         self.engine.quiet.nudge((_side(here.board), int(move.from_square), to), bonus)
         if here.moved:

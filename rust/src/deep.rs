@@ -627,7 +627,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
         if let Some([a, b, c, d]) = self.last_two(ply) {
             errors += self.engine.memory.line_correction[a][b][c][d] as i32;
         }
-        (raw + errors / 192).clamp(-EVAL_LIMIT, EVAL_LIMIT)
+        (raw + errors / 260).clamp(-EVAL_LIMIT, EVAL_LIMIT)
     }
 
     fn learn_correction(&mut self, ply: usize, depth: i32, error: i32) {
@@ -949,7 +949,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
 
             //So far ahead that a few quiet moves won't change it.
             if depth <= 8 && estimate < MATE_THRESHOLD
-                && estimate - (45 + 58 * depth - 50 * improving as i32) >= beta
+                && estimate - (30 + 46 * depth - 50 * improving as i32) >= beta
             {
                 return (estimate + beta) / 2;
             }
@@ -1067,6 +1067,13 @@ impl<'a, E: Evaluator> Search<'a, E> {
                         skip_quiets = true;
                         continue;
                     }
+                    //So far behind that a quiet move hardly ever makes up for it.
+                    if !in_check && reduced <= 7 && order < KILLER
+                        && eval + 110 + 85 * reduced + history / 128 <= alpha
+                    {
+                        skip_quiets = true;
+                        continue;
+                    }
                     if reduced <= 8 && !see_ge(&self.line[ply].board, mv, -25 * reduced * reduced) {
                         continue;
                     }
@@ -1084,7 +1091,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
             let mut score = -INF;
             if tried > 1 {
                 let mut shallow = deeper;
-                if selective && depth >= 3 && (quiet || order < 0) {
+                if selective && depth >= 2 && (quiet || order < 0) {
                     reduction += if pv { 0 } else { 1024 } + if cut { 1024 } else { 0 };
                     reduction += if improving { 0 } else { 512 };
                     reduction -= if order >= KILLER { 1024 } else { 0 };
@@ -1122,6 +1129,10 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 }
                 if alpha >= beta {
                     self.remember(ply, depth);
+                    //The move that allowed this was thought the best one: it isn't.
+                    if ply > 0 && excluded == 0 && self.line[ply - 1].tried.len == 1 {
+                        self.credit(ply - 1, depth, -1);
+                    }
                     self.line[ply].cutoffs += 1;
                     break;
                 }
@@ -1153,7 +1164,7 @@ impl<'a, E: Evaluator> Search<'a, E> {
                 self.learn_correction(ply, depth, best - eval);
             }
             if bound == Bound::Upper && ply > 0 {
-                self.credit(ply - 1, depth);
+                self.credit(ply - 1, depth, 1);
             }
             let mv = best_move.map_or(0, pack);
             self.engine.table.store(key, depth, table_score(best, ply), raw, mv, bound);
@@ -1161,15 +1172,15 @@ impl<'a, E: Evaluator> Search<'a, E> {
         best
     }
 
-    //No reply to the move just played from `ply` is good enough. If it is quiet, try it
-    //earlier next time.
-    fn credit(&mut self, ply: usize, depth: i32) {
+    //If the move just played from `ply` is quiet, try it earlier next time (`sign` 1, as no
+    //reply to it is good enough), or later (-1).
+    fn credit(&mut self, ply: usize, depth: i32, sign: i32) {
         let Some(mv) = self.line[ply + 1].mv else { return };
         let Step { board, moved, .. } = &self.line[ply];
         if !is_quiet(board, mv) {
             return;
         }
-        let bonus = (100 * depth - 60).clamp(0, 1000);
+        let bonus = (100 * depth - 60).clamp(0, 1000) * sign;
         let (side, piece) = (board.side_to_move() as usize, board.piece_on(mv.from).unwrap() as usize);
         let memory = &mut self.engine.memory;
         nudge(&mut memory.quiet[side][mv.from as usize][mv.to as usize], bonus);
