@@ -12,9 +12,10 @@ tools/match/run.sh . data/v1.bin . data/v2.bin 15 1000
 plays v2 (new) against v1 (old), both in this checkout's search, at 15 ms a move for at
 most 1,000 games. Give two checkouts (`git worktree add`) to compare searches.
 
-- Openings are random: 8 or 9 random moves, kept if a short search sees a small edge for
-  one side. Each is played with both colours. `openings.txt` is never used, so it stays
-  fresh for the rating.
+- Openings are 8 or 9 random moves among those that a short search finds nearly as good
+  as the best, kept if one side has a small edge. Each is played with both colours.
+  `openings.txt` is never used, so it stays fresh for the rating. `MATCH_OPENINGS=random`
+  takes any legal moves, which leads to odder positions.
 - It stops when the result is clear (SPRT, 0 against +10 Elo by default). A match that
   stops early overstates the gain.
 - A game ends early once both sides agree on it: 9 pawns up for 6 plies, or level for 16.

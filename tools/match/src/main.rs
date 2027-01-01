@@ -32,21 +32,39 @@ fn legal(board: &Board) -> Vec<Move> {
     moves
 }
 
-//Eight random plies after which one side is a little better, by a short search. Each
-//opening is played with both colours, so an edge makes games decisive, not unfair.
+//Eight or nine plies, each a random one of the moves that a short search finds nearly as
+//good as the best, or of all with MATCH_OPENINGS=random. Networks can differ a lot in how
+//well they know positions that no sensible game reaches. Afterwards one side is a little
+//better: each opening is played with both colours, so an edge makes games decisive, not
+//unfair.
 fn opening(rng: &mut Rng, net: &old::Net) -> (Board, Vec<u64>) {
+    const NEARLY: i32 = 40;             //centipawns
+    let any = std::env::var("MATCH_OPENINGS").is_ok_and(|kind| kind == "random");
     loop {
         let (mut board, mut history) = (Board::default(), Vec::new());
+        let mut judge = old::Side::new(net);
         for _ in 0..8 + rng.below(2) {
-            let moves = legal(&board);
+            let mut moves: Vec<(Move, i32)> = legal(&board).into_iter().map(|mv| (mv, 0)).collect();
+            if !any {
+                for (mv, score) in &mut moves {
+                    let mut after = board.clone();
+                    after.play_unchecked(*mv);
+                    *score = match old::finished(&after) {
+                        Some(mate) => if mate { 900_000 } else { 0 },
+                        None => -judge.play(&after, &[], 0.001).1,
+                    };
+                }
+                let best = moves.iter().map(|m| m.1).max().unwrap_or(0);
+                moves.retain(|m| m.1 >= best - NEARLY);
+            }
             if moves.is_empty() {
                 break;
             }
             history.push(board.hash());
-            board.play_unchecked(moves[rng.below(moves.len())]);
+            board.play_unchecked(moves[rng.below(moves.len())].0);
         }
         if old::finished(&board).is_none() {
-            let score = old::Side::new(net).play(&board, &history, 0.02).1.abs();
+            let score = judge.play(&board, &history, 0.02).1.abs();
             if (20..=130).contains(&score) {
                 return (board, history);
             }
