@@ -23,7 +23,7 @@ the training pipeline):
 - **DeepSalmon** (`DeepSalmon.py`) — the strongest: a selective alpha-beta
   search that gives unpromising moves less depth and remembers what it learned
   from turn to turn. It scores positions with a network of its own, trained on
-  positions from people's games and from its own searches.
+  positions from its own searches and from games of Leela and Stockfish.
 
 All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
@@ -114,11 +114,14 @@ and all five are playable in the local web UI.
   keeps its table and move statistics between turns, so a fixed-depth result
   depends on what was searched before: call `clear()` for a repeatable one.
   Every pruning rule was kept because it won a match; the results are in
-  `docs/superpowers/plans/2026-12-30-deepsalmon.md`. `selective=False` turns
+  `docs/superpowers/plans/2026-12-30-deepsalmon.md` and `2026-12-31-deepsalmon-3400.md`.
+  **Settings that won one by one gain far less together**: play them as a group before
+  keeping them. `selective=False` turns
   all of them off. `SALMON_DEEP_ENGINE=python` forces the Python search.
 - `nnue/valuenet.py` — DeepSalmon's network: a value head only, seen from each
-  side with its own king on files e-h, 512 sums per side, clamped and squared, then
-  one of 8 outputs by piece count. Whole numbers throughout, so Python and Rust give
+  side with its own king on files e-h and one of 8 sets of weights by where that king
+  is; 1024 sums per side, multiplied in pairs, then layers of 16 and 32, with 8 sets of
+  weights by piece count. Whole numbers throughout, so Python and Rust give
   the same score to the last centipawn.
 - `nnue/training/gen_data.py` — parallel, resumable Stockfish labeling of
   sampled positions into `data/shard_*.npz` (gitignored).

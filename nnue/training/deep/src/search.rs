@@ -17,14 +17,23 @@ use crate::uci;
 use crate::valuenet::ValueNet;
 use crate::weights;
 
-const DEPTH: u64 = 4;           //of DeepSalmon's searches, or up to
-const DEPTHS: u64 = 3;          //this many - 1 more
-const KEPT: usize = 64;         //positions noted of each search
+//How deep DeepSalmon searches, and how many of the positions it evaluates are noted
+pub struct Kind {
+    depth: u64,
+    depths: u64,                //each search is up to this many - 1 deeper
+    kept: usize,
+}
+
+pub const NORMAL: Kind = Kind { depth: 4, depths: 3, kept: 64 };
+//Of four times as many searches in the same time
+pub const SHALLOW: Kind = Kind { depth: 1, depths: 4, kept: 8 };
+
 const RUN: usize = 1024;        //starting positions read at once, which spares the disk
 
 //The positions noted so far of a search, each evaluated one as likely as any other.
 struct Noted {
     rng: Rng,
+    kept: usize,
     seen: u64,
     boards: Vec<Board>,
 }
@@ -55,11 +64,11 @@ impl Evaluator for Sampler<'_> {
     fn eval(&self, state: &Self::State, board: &Board) -> i32 {
         let noted = &mut *self.noted.borrow_mut();
         noted.seen += 1;
-        if noted.boards.len() < KEPT {
+        if noted.boards.len() < noted.kept {
             noted.boards.push(board.clone());
         } else {
             let i = noted.rng.below(noted.seen) as usize;
-            if i < KEPT {
+            if i < noted.kept {
                 noted.boards[i] = board.clone();
             }
         }
@@ -78,7 +87,7 @@ fn wins_something(board: &Board) -> bool {
 
 //Searches from random positions of the folders `roots`. Those have to be of very many
 //games: a network learned the searches of 24,500 games by heart, and got worse elsewhere.
-pub fn collect(out: &str, weights: &str, minutes: f64, roots: &[&str]) {
+pub fn collect(kind: Kind, out: &str, weights: &str, minutes: f64, roots: &[&str]) {
     let net = weights::read(weights);
     let roots: Vec<_> = roots.iter().map(|dir| Positions::open(dir)).collect();
     let writer = Writer::create(out);
@@ -88,10 +97,13 @@ pub fn collect(out: &str, weights: &str, minutes: f64, roots: &[&str]) {
     thread::scope(|s| {
         for i in 0..thread::available_parallelism().unwrap().get() as u64 {
             let (net, roots, writer, searches, kept) = (&net, &roots, &writer, &searches, &kept);
+            let kind = &kind;
             s.spawn(move || {
                 let mut rng = Rng(seed ^ (i << 56));
                 let mut pen = writer.pen(rng.below(u64::MAX));
-                let noted = Noted { rng: Rng(rng.below(u64::MAX)), seen: 0, boards: Vec::new() };
+                let noted = Noted {
+                    rng: Rng(rng.below(u64::MAX)), kept: kind.kept, seen: 0, boards: Vec::new(),
+                };
                 let sampler = Sampler { net, noted: RefCell::new(noted) };
                 let mut engine = Engine::new(1, true);
                 let mut run = [].iter();
@@ -102,7 +114,7 @@ pub fn collect(out: &str, weights: &str, minutes: f64, roots: &[&str]) {
                         continue;
                     };
                     let Some(board) = root.board() else { continue };
-                    let depth = DEPTH + rng.below(DEPTHS);
+                    let depth = kind.depth + rng.below(kind.depths);
                     engine.best_move(&sampler, &board, &[], depth as u32, 1.0, None);
 
                     let noted = &mut *sampler.noted.borrow_mut();

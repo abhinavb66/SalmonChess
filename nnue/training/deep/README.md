@@ -7,10 +7,9 @@ side to move can expect:
 - **Published positions**: billions from the games Stockfish and Leela train on, scored
   by a strong Leela network (Open Database License). Only the files with `.q` in their
   names, whose scores are expected results.
-- **DeepSalmon's own searches**, scored by a short Stockfish 17.1 search. A search spends
-  much of its time in lopsided positions that games hardly ever contain. A network
-  trained on 500M of the published positions alone lost to one trained on 43M from
-  searches by 52 Elo.
+- **DeepSalmon's own searches**, scored by Stockfish 17.1. A search spends much of its
+  time in lopsided positions that games hardly ever contain. A network trained on 500M
+  of the published positions alone lost to one trained on 43M from searches by 52 Elo.
 - **People's games**, from Lichess's public evaluations (CC0).
 
 None are in check, and in none is the best move a capture or promotion. That matters:
@@ -40,6 +39,10 @@ label/build.sh
 $T search $D/search $D/now.bin 10 $D/t80
 label/label 5 $D/search
 
+#    `shallow` keeps about 5 positions from each of four times as many searches.
+$T shallow $D/shallow $D/now.bin 30 $D/t80
+label/label 0 $D/shallow
+
 # 3. People's games
 curl -L $HF/Lichess/chess-position-evaluations/resolve/main/data/data_0000.parquet -o $D/0.parquet
 $T games $D/games $D/0.parquet
@@ -50,6 +53,24 @@ $T train $D/new.bin --from $D/t80:0.8 --from $D/search:0.2 --millions 600
 cd ../../.. && python3 -m nnue.training.deep_weights data/new.bin nets/deep_salmon_dev.npz
 SALMON_DEEP_NET=nets/deep_salmon_dev.npz python3 DeepSalmon.py
 ```
+
+`deep_salmon_v3.npz` was made in four runs, each on from the one before with `--start`
+and the weights' `.floats` file, in about 8 hours of training on 4 cores:
+
+| Run | Samples | Positions and their shares | Options |
+|---|---|---|---|
+| c1 | 400M, then 200M | 94M from searches (half), then 245M (80%); the rest from 1,200M published | king zones all alike |
+| g1 | 600M | 251M from searches (70%), 1,200M published (30%) | `--result 0.1 --rate 0.003 --batch 8192` |
+| h1 | 2,200M | the same 251M (40%), 137M from shallow searches with g1 (25%), 41M odd ones (5%), 1,200M published (30%) | `--result 0.1 --rate 0.003 --batch 16384` |
+| h2, which is v3 | 4,400M | the same (33%, 19%, 4%, 26%), 126M from shallow searches with h1 (18%) | as h1 |
+
+All positions from searches were scored by Stockfish's bare evaluation (`label 0`). The
+published ones are two sets, one of `t80` as above and one of four files of
+[vondele/master-binpacks_relabel](https://huggingface.co/datasets/vondele/master-binpacks_relabel).
+The odd ones are from searches begun after a few random moves and then winning captures.
+They didn't help, so this program can't make them.
+
+Longer runs helped most. With a large batch the rate can be higher.
 
 The defaults for `--batch` (4096) and `--rate` (0.004) matter: after 20M samples they
 gave an error of 0.0107 on searches, against 0.0183 for batches of 16,384 at 0.001.

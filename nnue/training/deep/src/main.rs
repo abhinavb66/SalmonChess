@@ -5,6 +5,7 @@
 //  deep-train search <out dir> <weights> <minutes> <dir>...   positions from DeepSalmon's
 //                                                    searches, for label/ to score. They
 //                                                    start from the positions in <dir>
+//  deep-train shallow ...                            the same from many more, shallower ones
 //  deep-train binpack <out dir> <one in> <millions>  Stockfish's published positions, on stdin
 //  deep-train train <weights out> --from <dir>[:share]... [--millions 600] [--result 0]
 //      [--rate 0.004] [--batch 4096] [--start <weights>]
@@ -46,8 +47,9 @@ fn main() {
     let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
     match args[..] {
         ["games", out, ref files @ ..] if !files.is_empty() => games::convert(out, files),
-        ["search", out, weights, minutes, ref roots @ ..] if !roots.is_empty() => {
-            search::collect(out, weights, minutes.parse().expect("minutes"), roots)
+        [kind @ ("search" | "shallow"), out, weights, minutes, ref roots @ ..] if !roots.is_empty() => {
+            let kind = if kind == "search" { search::NORMAL } else { search::SHALLOW };
+            search::collect(kind, out, weights, minutes.parse().expect("minutes"), roots)
         }
         ["binpack", out, one_in, millions] => binpack::convert_stream(
             out, one_in.parse().expect("one in"), millions.parse().expect("millions"),
@@ -55,7 +57,7 @@ fn main() {
         ["compare", dir, ref paths @ ..] => train::compare(dir, paths),
         ["train", out, ref options @ ..] => train::train(out, &train::Options::parse(options)),
         _ => {
-            eprintln!("usage: deep-train games|search|binpack|train|compare ... (see README.md)");
+            eprintln!("usage: deep-train games|search|shallow|binpack|train|compare ... (see README.md)");
             std::process::exit(2);
         }
     }
