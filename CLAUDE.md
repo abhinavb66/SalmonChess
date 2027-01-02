@@ -39,10 +39,10 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - DeepSalmon: 3488 (3452 to 3530; 600 games on one 4-core machine, not CI, against
   Stockfish 3190 only). It also beat Ethereal 12 by 402 (330 to 512; 100 games, both at
   1 s/move). Version 0.2 rated 3270 ± 45 over 200 games, and won 114 and drew 6 of 120
-  games against the three engines above. **CI can't rate it**: even 0.2 scored 99%
-  against CI's three levels, so a CI run shows only whether it broke. Stockfish 3190 is
-  the highest UCI_Elo there is, and DeepSalmon scores 85% against it, so measure a
-  change against the previous version (`tools/match.py`).
+  games against the three engines above. CI plays it against Stockfish 3100 and 3190,
+  because it beats CI's usual levels nearly every time. 3190 is the highest UCI_Elo there
+  is, and DeepSalmon scores 85% against it, so measure a change against the previous
+  version (`tools/match.py`).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 
@@ -298,13 +298,14 @@ Linux runners):
 `tests` and `report` are required checks. `report` fails on crashes, missing
 games, missing bench data or failed jobs — never on a low rating; reading the
 numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
-bench and `report` passes quickly. A PR touching all four engines runs 24
-gauntlet jobs besides `tests` and `bench`. GitHub runs 20 at once, so the last six
+bench and `report` passes quickly. A PR touching all four engines runs 22
+gauntlet jobs besides `tests` and `bench`. GitHub runs 20 at once, so the last four
 wait for a free runner. Each job plays 40 games and
 takes 20-30 minutes (up to ~50 on a slow runner). Every engine plays at
 1 s/move (Stockfish 0.3 s), one game per physical core, against the same three
 Stockfish levels (`ANCHORS` in `ci/matrix.py`), so the engines' ratings are
-comparable. Rerun from the Actions tab
+comparable. Only DeepSalmon plays two stronger ones (`DEEP_ANCHORS`): compare its CI
+rating with `main`'s, not with the other engines'. Rerun from the Actions tab
 (re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`;
 dispatch runs post no PR comment, only the run summary). Speed is 3 reps per
 tree, alternating PR/`main`, reported as median (min–max). `ci/bench.py`
@@ -416,7 +417,6 @@ Deferred follow-ups, roughly by impact per effort:
   `references/features/`, and isolate parallel runs from the main checkout's build.
 
 ### CI
-- **Stockfish 3100 and 3190 for DeepSalmon**, so that CI can rate it.
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
   the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to

@@ -108,9 +108,10 @@ def test_render_pure():
 def test_render_new_engine():
     anchors = matrix.ENGINES["deep"]["anchors"]
     g = {("deep", "pr"): {a: _scores(2, 1) for a in anchors}}
+    n = 2 * len(anchors)
     bench = {"pr": [{"deep": {"nps": 50000.0, "nodes": 7}, "cpu": "X"}], "base": [{}]}
     md, ok = report.render(["deep"], g, bench, 2, "abc1234", ["deep"])
-    assert ok and "### DeepSalmon (1 s/move)" in md and "Games: 6/6" in md, md
+    assert ok and "### DeepSalmon (1 s/move)" in md and "Games: %d/%d" % (n, n) in md, md
     assert "n/a (new engine)" in md and "main per anchor" not in md
     assert not report.render(["deep"], g, bench, 2, "abc1234")[1]
     g[("deep", "pr")][anchors[0]] = [1.0]
