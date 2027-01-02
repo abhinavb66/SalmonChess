@@ -5,10 +5,13 @@
 
 import copy
 import math
+import os
 import random
+import tempfile
 
 import chess
 import cozy_chess as cc
+import numpy as np
 
 from common import from_uci, to_uci
 from nnue import deep, rust_deep, valuenet
@@ -39,7 +42,7 @@ def _pair(selective=True):
     return python, rust
 
 
-#The network, carried along move by move: Python, Rust and Rust without AVX2 must
+#The network, carried along move by move: Python, Rust and portable Rust must
 #agree exactly with one another and with a fresh start.
 def test_same_evaluation():
     if not rust_deep.AVAILABLE:
@@ -70,7 +73,8 @@ def test_same_evaluation():
 def test_refuses_unusable_weights():
     if not rust_deep.AVAILABLE:
         return _skip()
-    for name, value in (("inputs", 961), ("bias", -961), ("outputs", 1015)):
+    for name, value in (("inputs", 961), ("bias", -961), ("second", 4097), ("last", -4097),
+                        ("first_bias", 2 ** 26 + 1), ("second_bias", -2 ** 26 - 1), ("last_bias", 2 ** 26 + 1)):
         net = valuenet.make_random_net()
         getattr(net, name).flat[7] = value
         try:
@@ -80,18 +84,39 @@ def test_refuses_unusable_weights():
         raise AssertionError(f"accepted {name} of {value}")
 
 
+#A file with other arrays, like the nets of DeepSalmon 0.2 and older, is refused by name
+def test_refuses_another_shape():
+    net, path = valuenet.make_random_net(), os.path.join(tempfile.mkdtemp(), "other.npz")
+    weights = {name: getattr(net, name) for name, _, _ in valuenet.LAYOUT}
+    old = {"inputs": np.zeros((768, 512), np.int16), "bias": np.zeros(512, np.int16),
+           "outputs": np.zeros((8, 1024), np.int16), "output_bias": np.zeros(8, np.int32)}
+    for arrays in (old, {**weights, "bias": net.bias[:-1]}):
+        np.savez(path, **arrays)
+        try:
+            valuenet.ValueNet.load(path)
+        except ValueError as error:
+            assert path in str(error), error
+            continue
+        raise AssertionError(f"accepted {list(arrays)}")
+    net.save(path)
+    assert valuenet.ValueNet.load(path).to_bytes() == net.to_bytes()
+
+
 #The largest weights allowed, on the fullest board, still give Python's score
 def test_largest_weights():
     if not rust_deep.AVAILABLE:
         return _skip()
-    net = valuenet.make_random_net()
-    net.inputs[:], net.bias[:], net.outputs[:] = 960, 960, 1014
-    board = cc.Board()
+    net, board, scores = valuenet.make_random_net(), cc.Board(), []
+    net.inputs[:], net.bias[:] = 960, 960
     for portable in (False, True):
-        for sign in (1, -1):
-            net.outputs[:] = sign * 1014
+        for first, second, last in ((127, 1, 1), (-128, 1, -1), (-128, -1, 1), (127, 1, -1)):
+            net.first[:], net.first_bias[:] = first, 2 ** 26 * (1 if first > 0 else -1)
+            net.second[:], net.second_bias[:] = second * 4096, second * 2 ** 26
+            net.last[:], net.last_bias[:] = last * 4096, last * 2 ** 26
             engine = rust_deep.make_engine(net, portable=portable)
-            assert engine.eval_after(board.fen(), []) == net.eval(net.root(board), board) == sign * 10000
+            scores.append(net.eval(net.root(board), board))
+            assert engine.eval_after(board.fen(), []) == scores[-1]
+    assert min(scores) < -9000 and max(scores) > 9000
 
 
 def test_same_search():

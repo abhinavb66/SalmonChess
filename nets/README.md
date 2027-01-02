@@ -53,24 +53,43 @@ Elo is relative to Stockfish's `UCI_Elo` scale. Classical Salmon measures
 
 ## DeepSalmon's nets
 
-`deep_salmon_vN.npz` hold a smaller, faster kind of network without a policy head
+`deep_salmon_vN.npz` hold another kind of network without a policy head
 (`nnue/valuenet.py`), in whole numbers. The default is `_DEFAULT_NET` in
-`DeepSalmon.py` (currently **v2**), and `SALMON_DEEP_NET` plays another one:
+`DeepSalmon.py` (currently **v3**), and `SALMON_DEEP_NET` plays another one:
 
 ```
-SALMON_DEEP_NET=nets/deep_salmon_v1.npz python3 DeepSalmon.py
+SALMON_DEEP_NET=nets/deep_salmon_dev.npz python3 DeepSalmon.py
 ```
 
-They learn from two kinds of positions, both scored by Stockfish: 176M from people's
-games (Lichess's public evaluations) and a growing number from DeepSalmon's own
-searches. [`nnue/training/deep/`](../nnue/training/deep/README.md) says how, and why
-both are needed.
+v3 has a new shape, with twice the sums per side, eight sets of them by where the king
+is, and two layers more. DeepSalmon 0.3 and later play only that shape. v1 and v2 need
+DeepSalmon 0.2.
 
-| Net | Positions from searches | Samples | Strength in the same search, 15-20 ms a move |
+| Net | Positions from searches | Samples | Strength in the same search |
 |---|---|---|---|
-| `deep_salmon_v1.npz` | 24M | 600M | +162 Elo (+117 to +212, 200 games) over a net trained on 7.7M, which was itself +377 (+312 to +470, 200 games) over the average of `salmon_nnue_v3.npz` and Salmon's evaluation |
-| `deep_salmon_v2.npz` | 43M | 1000M | +39 Elo (+20 to +59, 800 games) over v1 |
+| `deep_salmon_v1.npz` | 24M | 600M | +162 Elo (+117 to +212, 200 games, 15-20 ms a move) over a net trained on 7.7M, which was itself +377 (+312 to +470, 200 games) over the average of `salmon_nnue_v3.npz` and Salmon's evaluation |
+| `deep_salmon_v2.npz` | 43M | 1000M | +39 Elo (+20 to +59, 800 games, 15-20 ms a move) over v1 |
+| `deep_salmon_v3.npz` | 800M | 7,800M | +29 Elo (+11 to +47, 544 games, 60 ms a move) over the same after 3,400M samples, which was +73 (+43 to +104, 188 games) over the same after 1,200M, which was +25 (+1 to +50, 400 games) over v2 |
 
-These are from very fast games. At 1 second a move, DeepSalmon with v2 beat the version
-with the average 56-1 with 3 draws, about +545 Elo (it also has two new search rules,
-worth about 10).
+v2 and v3 were compared at the same time a move, not the same number of positions: v3
+is slower, and gains more the longer it can think.
+
+v1 and v2 learned from DeepSalmon's own searches and from 176M positions of people's
+games (Lichess's public evaluations, CC0), all scored by Stockfish. v3 learned from its
+own searches, scored by Stockfish 17.1's network, and from 1,200M published positions.
+[`nnue/training/deep/`](../nnue/training/deep/README.md) says how, and why both are
+needed.
+
+The published positions come from these databases, made available under the
+[Open Database License](https://opendatacommons.org/licenses/odbl/1-0/):
+
+- [xushawn/test80-bt4-relabel](https://huggingface.co/datasets/xushawn/test80-bt4-relabel),
+  three files of Leela Chess Zero's training games from 2024;
+- [vondele/master-binpacks_relabel](https://huggingface.co/datasets/vondele/master-binpacks_relabel),
+  four files of Stockfish's training positions.
+
+Both were scored by one of Leela's BT4 networks.
+
+At 1 second a move, DeepSalmon with v2 beat the version with the average of
+`salmon_nnue_v3.npz` and Salmon's evaluation 56-1 with 3 draws, about +545 Elo (it also
+has two new search rules, worth about 10).

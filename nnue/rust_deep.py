@@ -17,9 +17,7 @@ nodes = 0                       #positions visited by the last search (bench par
 #The engine remembers what its searches learned until clear() is called. Without a
 #net (a valuenet.ValueNet) it plays Salmon's evaluation.
 def make_engine(net, table_mb=64, selective=True, portable=False):
-    weights = net and tuple(a.astype(a.dtype.newbyteorder("<")).tobytes()
-                            for a in (net.inputs, net.bias, net.outputs, net.output_bias))
-    return salmon_nnue_rs.DeepEngine(weights, table_mb, selective, portable)
+    return salmon_nnue_rs.DeepEngine(net and net.to_bytes(), table_mb, selective, portable)
 
 
 def bestMove(board, depth=64, time=common.default_movetime, history=None, engine=None,

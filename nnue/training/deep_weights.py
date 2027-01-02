@@ -6,31 +6,13 @@
 
 import sys
 
-import numpy as np
-
-from nnue.valuenet import HIDDEN, INPUTS, OUTPUTS, ValueNet
-
-LAYOUT = np.dtype([("inputs", "<i2", (INPUTS, HIDDEN)), ("bias", "<i2", (HIDDEN,)),
-                   ("outputs", "<i2", (OUTPUTS, 2 * HIDDEN)), ("output_bias", "<i8", (OUTPUTS,))])
-
-
-def read(path):
-    weights = np.fromfile(path, dtype=LAYOUT)
-    if len(weights) != 1:
-        raise ValueError(f"{path} is not a weights file")
-    return ValueNet(*(weights[0][name] for name in LAYOUT.names))
-
-
-def write(net, path):
-    weights = np.zeros(1, dtype=LAYOUT)
-    for name in LAYOUT.names:
-        weights[0][name] = getattr(net, name)
-    weights.tofile(path)
-
+from nnue.valuenet import ValueNet
 
 if __name__ == "__main__":
     source, target = sys.argv[1:]
     if source.endswith(".npz"):
-        write(ValueNet.load(source), target)
+        with open(target, "wb") as f:
+            f.write(ValueNet.load(source).to_bytes())
     else:
-        read(source).save(target)
+        with open(source, "rb") as f:
+            ValueNet.from_bytes(f.read()).save(target)

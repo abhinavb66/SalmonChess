@@ -39,17 +39,20 @@ changes to `rust/`.
 
 | Engine | How it picks a move | Rating with Rust |
 |---|---|---|
-| [`DeepSalmon.py`](DeepSalmon.py) | Alpha-beta search that looks deeper by spending little time on unpromising moves, scoring positions with a neural network of its own | about 3270 |
+| [`DeepSalmon.py`](DeepSalmon.py) | Alpha-beta search that looks deeper by spending little time on unpromising moves, scoring positions with a neural network of its own | about 3490 |
 | [`Salmon.py`](Salmon.py) | Classical alpha-beta search with a hand-written evaluation | about 2590 |
 | [`SalmonNNUEPure.py`](SalmonNNUEPure.py) | Alpha-beta search, scoring positions with a neural network | about 2580 |
 | [`SalmonNNUE.py`](SalmonNNUE.py) | Monte Carlo tree search guided by the same network | about 2530 |
 | [`SalmonPolicy.py`](SalmonPolicy.py) | The network's first-choice move, with no search at all | about 880 (rough) |
 
-**DeepSalmon is clearly the strongest.** At 1 second a move it won 114 and drew 6 of
-120 games against Salmon, SalmonNNUEPure and SalmonNNUE, 40 against each. Its rating,
-roughly ±45, comes from 200 games on one computer against Stockfish limited to UCI_Elo
-2300, 2500, 2700, 3100 and 3190. That last one is Stockfish's highest rated setting,
-and DeepSalmon scored 64% against it.
+**DeepSalmon is clearly the strongest.** An earlier version, rated about 3270, won 114 and
+drew 6 of 120 games against Salmon, SalmonNNUEPure and SalmonNNUE, 40 against each. The
+current one (0.3) played 600 games at 1 second a move on one core against Stockfish at
+UCI_Elo 3190, its highest rated setting, with 0.3 seconds a move. It won 424, drew 169 and
+lost 7, which is 85%, or a rating between 3452 and 3530. It also won 83, drew 16 and lost 1
+of 100 games against Ethereal 12, an independent engine, with 1 second a move for both.
+Stockfish's ratings were measured at longer times, so read DeepSalmon's as "about 300
+above this opponent", not as a place on a rating list.
 
 The next three ratings are each roughly ±30, so **Salmon and SalmonNNUEPure are
 too close to rank**, and SalmonNNUE is probably slightly weaker. They come from

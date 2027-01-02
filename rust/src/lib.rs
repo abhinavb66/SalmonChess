@@ -321,29 +321,15 @@ impl DeepEngine {
 
 #[pymethods]
 impl DeepEngine {
-    //`net` is ValueNet::new's arrays as little-endian bytes. `portable` leaves out the
-    //AVX2 code, for the tests.
+    //`net` is the weights as ValueNet::from_bytes takes them. `portable` leaves out the
+    //code for newer processors, for the tests.
     #[new]
     #[pyo3(signature = (net, table_mb=64, selective=true, portable=false))]
     fn new(
-        net: Option<(PyBackedBytes, PyBackedBytes, PyBackedBytes, PyBackedBytes)>,
-        table_mb: usize, selective: bool, portable: bool,
+        net: Option<PyBackedBytes>, table_mb: usize, selective: bool, portable: bool,
     ) -> PyResult<Self> {
-        fn shorts(bytes: &[u8]) -> Vec<i16> {
-            bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
-        }
-        fn longs(bytes: &[u8]) -> Vec<i64> {
-            bytes.chunks_exact(8).map(|b| i64::from_le_bytes(b.try_into().unwrap())).collect()
-        }
-        let net = match net {
-            Some((inputs, bias, outputs, output_bias)) => Some(
-                ValueNet::new(
-                    &shorts(&inputs), &shorts(&bias), &shorts(&outputs), &longs(&output_bias), portable,
-                )
-                .ok_or_else(|| PyValueError::new_err("the net's weights have the wrong size or are too large"))?,
-            ),
-            None => None,
-        };
+        let net = net.map(|bytes| ValueNet::from_bytes(&bytes, portable)).transpose();
+        let net = net.map_err(PyValueError::new_err)?;
         Ok(DeepEngine { net, table_mb, selective, engine: Mutex::new(None) })
     }
 

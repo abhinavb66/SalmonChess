@@ -16,3 +16,5 @@ nnue/training/deep/target/
 nets/salmon_nnue_dev.npz
 nets/deep_salmon_dev.npz
 nets/smoke.npz
+nnue/training/deep/label/build/
+nnue/training/deep/label/label

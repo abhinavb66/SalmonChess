@@ -51,16 +51,19 @@ def test_matrix_shape():
     m = matrix.gauntlet_matrix(["salmon", "nnue"])
     assert len(m) == 12
     assert {"engine": "salmon", "ref": "base", "anchor": 2500, "script": "Salmon.py"} in m
-    #a rating depends on the opponents, so only a shared set makes engines comparable
+    #a rating depends on the opponents, so only a shared set makes engines comparable.
+    #DeepSalmon beats that set nearly every time, so it plays stronger ones
     for engine in matrix.ENGINES:
-        assert [j["anchor"] for j in matrix.gauntlet_matrix([engine]) if j["ref"] == "pr"] == [2300, 2500, 2700]
+        levels = [3100, 3190] if engine == "deep" else [2300, 2500, 2700]
+        for ref in ("pr", "base"):
+            assert [j["anchor"] for j in matrix.gauntlet_matrix([engine]) if j["ref"] == ref] == levels
     assert all(j["script"] == "SalmonNNUEPure.py" for j in matrix.gauntlet_matrix(["pure"]))
     assert matrix.gauntlet_matrix([]) == []
 
 #main can't play an engine the PR adds
 def test_a_new_engine_has_no_main_to_compare_with():
     jobs = matrix.gauntlet_matrix(["salmon", "deep"], new=["deep"])
-    assert [j["ref"] for j in jobs if j["engine"] == "deep"] == ["pr"] * 3
+    assert [j["ref"] for j in jobs if j["engine"] == "deep"] == ["pr"] * 2
     assert len([j for j in jobs if j["engine"] == "salmon"]) == 6
     out = _cli("DeepSalmon.py\nrust/src/deep.rs\n", added="DeepSalmon.py\nrust/src/deep.rs\n")
     assert json.loads(out["new"]) == ["deep"]

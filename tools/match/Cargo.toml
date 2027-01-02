@@ -1,0 +1,15 @@
+[package]
+name = "match"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+cozy-chess = "0.3.4"
+old = { path = "old" }
+new = { path = "new" }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -34,5 +34,9 @@ Also:
 - **Check that Rust is really playing.** Without the extension, or with a build from
   before the searches could report, the engines play the much weaker Python. Only the
   old build prints a warning, on stderr. Rebuild with `pip install ./rust`.
+- **Random openings can pick the wrong network.** One lost by 26 Elo from random moves
+  but was level (+6) from sensible openings, because each net did best on positions like
+  those it was trained on. `tools/match.py` plays random ones; `tools/match/`, for
+  DeepSalmon only, plays sensible ones.
 - **Swap colours and vary the openings.** The engines are mostly deterministic, so
   games from one position repeat and the range looks tighter than it is.

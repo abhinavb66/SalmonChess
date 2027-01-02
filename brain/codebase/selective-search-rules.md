@@ -19,5 +19,9 @@ From about 35 matches while building DeepSalmon. Every result is in
 - **Tuning at one speed fits that speed.** All 26 search numbers, tuned over 9,000 pairs
   of games at 10 ms a move, gave +10 at 15 ms and -10 at 60 ms, both unclear. They were
   not kept.
+- **Test many rules in one match, then play the winners as a group.** Give each side a
+  random half of the rules in every game, so each game measures all of them. 5,000 games
+  rated 27 rules to ±7 Elo each. But the gains don't add up: the best five summed to +49
+  and together gave +10 (`docs/superpowers/plans/2026-12-31-deepsalmon-3400.md`).
 
 How to run the matches: [[codebase/measuring-strength]].

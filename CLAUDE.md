@@ -23,7 +23,7 @@ the training pipeline):
 - **DeepSalmon** (`DeepSalmon.py`) — the strongest: a selective alpha-beta
   search that gives unpromising moves less depth and remembers what it learned
   from turn to turn. It scores positions with a network of its own, trained on
-  positions from people's games and from its own searches.
+  positions from its own searches and from games of Leela and Stockfish.
 
 All but SalmonPolicy search in Rust (`rust/`) when it is built, and in pure Python
 otherwise, so the repo works without a Rust toolchain. Rust searches roughly 55x
@@ -36,12 +36,13 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - Salmon: 2587 ± 28 (720 games)
 - SalmonNNUEPure: 2579 ± 25 (960 games)
 - SalmonNNUE: 2534 ± 28 (720 games)
-- DeepSalmon: 3270 ± 45 (200 games on one 4-core machine, not CI, with Stockfish
-  3100 and 3190 as extra opponents, one fit over all games). It won 114 and drew 6 of
-  120 games against the three engines above. **CI can't rate it**: it scores 99%
-  against CI's three levels, so a CI run shows only whether it broke. Measure a change
-  against the previous version (`tools/match.py`), or against Stockfish 3100 and 3190
-  (the highest UCI_Elo there is).
+- DeepSalmon: 3488 (3452 to 3530; 600 games on one 4-core machine, not CI, against
+  Stockfish 3190 only). It also beat Ethereal 12 by 402 (330 to 512; 100 games, both at
+  1 s/move). Version 0.2 rated 3270 ± 45 over 200 games, and won 114 and drew 6 of 120
+  games against the three engines above. CI plays it against Stockfish 3100 and 3190,
+  because it beats CI's usual levels nearly every time. 3190 is the highest UCI_Elo there
+  is, and DeepSalmon scores 85% against it, so measure a change against the previous
+  version (`tools/match.py`).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 
@@ -115,11 +116,14 @@ and all five are playable in the local web UI.
   keeps its table and move statistics between turns, so a fixed-depth result
   depends on what was searched before: call `clear()` for a repeatable one.
   Every pruning rule was kept because it won a match; the results are in
-  `docs/superpowers/plans/2026-12-30-deepsalmon.md`. `selective=False` turns
+  `docs/superpowers/plans/2026-12-30-deepsalmon.md` and `2026-12-31-deepsalmon-3400.md`.
+  **Settings that won one by one gain far less together**: play them as a group before
+  keeping them. `selective=False` turns
   all of them off. `SALMON_DEEP_ENGINE=python` forces the Python search.
 - `nnue/valuenet.py` — DeepSalmon's network: a value head only, seen from each
-  side with its own king on files e-h, 512 sums per side, clamped and squared, then
-  one of 8 outputs by piece count. Whole numbers throughout, so Python and Rust give
+  side with its own king on files e-h and one of 8 sets of weights by where that king
+  is; 1024 sums per side, multiplied in pairs, then layers of 16 and 32, with 8 sets of
+  weights by piece count. Whole numbers throughout, so Python and Rust give
   the same score to the last centipawn.
 - `nnue/training/gen_data.py` — parallel, resumable Stockfish labeling of
   sampled positions into `data/shard_*.npz` (gitignored).
@@ -263,7 +267,9 @@ python3 test_brain.py           # brain/: index up to date, links resolve, the i
 Is a change stronger? `python3 tools/match.py` builds the working tree and `main` (or any
 commit) and plays them against each other in fast games until the result is clear. It
 works for every engine (`--engine`) and for a new net alone (`--new-net`). Confirm what
-it finds at a slower speed (`--ms`).
+it finds at a slower speed (`--ms`). `tools/match/` is for DeepSalmon only: both versions
+run in one program, from openings more like those of real games, and it plays the
+trainer's weights directly.
 
 Benchmarks: `bench_speed.py` (the Python Salmon's nps), `bench_mcts.py` (MCTS sims/s,
 Python vs Rust when built).
@@ -292,13 +298,14 @@ Linux runners):
 `tests` and `report` are required checks. `report` fails on crashes, missing
 games, missing bench data or failed jobs — never on a low rating; reading the
 numbers is the reviewer's call. A PR touching no engine skips the gauntlet and
-bench and `report` passes quickly. A PR touching all four engines runs 24
-gauntlet jobs besides `tests` and `bench`. GitHub runs 20 at once, so the last six
+bench and `report` passes quickly. A PR touching all four engines runs 22
+gauntlet jobs besides `tests` and `bench`. GitHub runs 20 at once, so the last four
 wait for a free runner. Each job plays 40 games and
 takes 20-30 minutes (up to ~50 on a slow runner). Every engine plays at
 1 s/move (Stockfish 0.3 s), one game per physical core, against the same three
 Stockfish levels (`ANCHORS` in `ci/matrix.py`), so the engines' ratings are
-comparable. Rerun from the Actions tab
+comparable. Only DeepSalmon plays two stronger ones (`DEEP_ANCHORS`): compare its CI
+rating with `main`'s, not with the other engines'. Rerun from the Actions tab
 (re-run jobs, or `workflow_dispatch` on a branch to compare it with `main`;
 dispatch runs post no PR comment, only the run summary). Speed is 3 reps per
 tree, alternating PR/`main`, reported as median (min–max). `ci/bench.py`
@@ -390,8 +397,8 @@ Deferred follow-ups, roughly by impact per effort:
   `status()`, which takes ~5% of the time of generating the moves.
 
 ### DeepSalmon
-- **Another training round**, on positions from searches with the current net. More of
-  them has helped every time, by less each time (+162, then +39 Elo).
+- **Another training round**, on fresh positions from searches with the current net. It
+  has helped every time so far (+29 Elo the last time).
 
 ### New engines
 - **A drawing engine that out-draws Drawfish** (#31) — an engine tuned to
@@ -410,7 +417,6 @@ Deferred follow-ups, roughly by impact per effort:
   `references/features/`, and isolate parallel runs from the main checkout's build.
 
 ### CI
-- **Stockfish 3100 and 3190 for DeepSalmon**, so that CI can rate it.
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
   the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to
