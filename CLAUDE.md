@@ -37,11 +37,12 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - SalmonNNUEPure: 2579 ± 25 (960 games)
 - SalmonNNUE: 2534 ± 28 (720 games)
 - DeepSalmon: 3488 (3452 to 3530; 600 games on one 4-core machine, not CI, against
-  Stockfish 3190 only). Version 0.2 rated 3270 ± 45 over 200 games, and won 114 and drew
-  6 of 120 games against the three engines above. **CI can't rate it**: even 0.2 scored
-  99% against CI's three levels, so a CI run shows only whether it broke. Stockfish
-  3190 is the highest UCI_Elo there is, and DeepSalmon scores 85% against it, so measure a
-  change against the previous version with `tools/match/`.
+  Stockfish 3190 only). It also beat Ethereal 12 by 402 (330 to 512; 100 games, both at
+  1 s/move). Version 0.2 rated 3270 ± 45 over 200 games, and won 114 and drew 6 of 120
+  games against the three engines above. **CI can't rate it**: even 0.2 scored 99%
+  against CI's three levels, so a CI run shows only whether it broke. Stockfish 3190 is
+  the highest UCI_Elo there is, and DeepSalmon scores 85% against it, so measure a
+  change against the previous version (`tools/match.py`).
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 
@@ -194,6 +195,22 @@ counts), so change both together.
   the parent; the net's sigmoid value maps via `q = 2v - 1`.
 - Comments use `#comment` (no leading space) to match the existing style.
 
+## Brain
+
+`brain/` holds what we learned the hard way: lessons, measurements and what was tried.
+This file says how the project is; the brain says what misled us. Its index:
+
+@brain/index.md
+
+- **Read first.** Before acting, read the notes that touch your task.
+- **Write** after a mistake, a correction or a surprising result (`/reflect`). One topic
+  per file. Delete notes that are no longer true.
+- **This repository is public.** Only project-technical content goes in: nothing about
+  the owner, no secrets, no quotes from conversations. Anything personal or shared
+  between projects belongs in the owner's private agent memory.
+- `/ruminate` mines past conversations and `/meditate` prunes. Both are for occasional use.
+- A hook rebuilds the index after edits. `test_brain.py` checks it.
+
 ## Running and testing
 
 Install play-time dependencies (see `requirements.txt`):
@@ -238,12 +255,21 @@ python3 test_rust_minimax.py    # Rust<->Python parity: Salmon (skips if not bui
 python3 test_deep.py            # DeepSalmon: exact without pruning, mates, draws (skips if not built)
 python3 test_rust_deep.py       # Rust<->Python parity: DeepSalmon (skips if not built)
 python3 test_gauntlet.py        # gauntlet: rating, PGNs, openings, resume, workers
+python3 test_match.py           # tools/match.py: verdicts, game endings, openings, a real engine
 python3 test_ci_matrix.py       # CI: changed paths -> engines + job matrix
 python3 test_ci_bench.py        # CI: benchmark positions + signature
 python3 test_ci_report.py       # CI: PR report rendering + pass/fail
 python3 test_ci_workflow.py     # CI: step shell vs stub tools (needs bash, jq)
 python3 test_ui_server.py       # web UI server (fake UCI client, no engines)
+python3 test_brain.py           # brain/: index up to date, links resolve, the index hook
 ```
+
+Is a change stronger? `python3 tools/match.py` builds the working tree and `main` (or any
+commit) and plays them against each other in fast games until the result is clear. It
+works for every engine (`--engine`) and for a new net alone (`--new-net`). Confirm what
+it finds at a slower speed (`--ms`). `tools/match/` is for DeepSalmon only: both versions
+run in one program, from openings more like those of real games, and it plays the
+trainer's weights directly.
 
 Benchmarks: `bench_speed.py` (the Python Salmon's nps), `bench_mcts.py` (MCTS sims/s,
 Python vs Rust when built).
@@ -369,6 +395,10 @@ Deferred follow-ups, roughly by impact per effort:
 - Tried and dropped: reading mate/stalemate off the move list instead of calling
   `status()`, which takes ~5% of the time of generating the moves.
 
+### DeepSalmon
+- **Another training round**, on fresh positions from searches with the current net. It
+  has helped every time so far (+29 Elo the last time).
+
 ### New engines
 - **A drawing engine that out-draws Drawfish** (#31) — an engine tuned to
   steer games toward draws (for example, a contempt that rewards draws,
@@ -376,7 +406,17 @@ Deferred follow-ups, roughly by impact per effort:
   measured by draw rate against Drawfish. Proposal:
   `docs/superpowers/specs/2026-12-27-drawing-engine-proposal.md`.
 
+### Tooling
+- **A verify skill** (`disable-model-invocation: true`, so it runs only when asked)
+  that drives the engines as a user would, over UCI and in the web UI, never through
+  search internals. Start with a `doctor` step: is the Rust build fresh, does each
+  engine play Rust or Python, are the nets and Stockfish there? Require proof of both
+  the trigger and the end state, wait on `readyok`/`bestmove` instead of sleeping,
+  check the rules against `python-chess`, keep one page per engine under
+  `references/features/`, and isolate parallel runs from the main checkout's build.
+
 ### CI
+- **Stockfish 3100 and 3190 for DeepSalmon**, so that CI can rate it.
 - **Move the CI gauntlet and bench to a self-hosted homelab runner** (#35) once
   the homelab exists (more cores, stable hardware, numbers comparable across runs
   and with `nets/README.md`). Before doing it: restrict self-hosted jobs to
