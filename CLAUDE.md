@@ -36,11 +36,12 @@ Ratings, from the CI gauntlet unless noted (1 s/move, Rust, against Stockfish at
 - Salmon: 2587 ± 28 (720 games)
 - SalmonNNUEPure: 2579 ± 25 (960 games)
 - SalmonNNUE: 2534 ± 28 (720 games)
-- DeepSalmon: 3270 ± 45 (200 games on one 4-core machine, not CI, with Stockfish
-  3100 and 3190 as extra opponents, one fit over all games). It won 114 and drew 6 of
-  120 games against the three engines above. **CI can't rate it**: it scores 99% against CI's three levels,
-  so a CI run shows only whether it broke. Measure a change against the previous
-  version, or against Stockfish 3100 and 3190 (the highest UCI_Elo there is).
+- DeepSalmon: 3488 (3452 to 3530; 600 games on one 4-core machine, not CI, against
+  Stockfish 3190 only). Version 0.2 rated 3270 ± 45 over 200 games, and won 114 and drew
+  6 of 120 games against the three engines above. **CI can't rate it**: even 0.2 scored
+  99% against CI's three levels, so a CI run shows only whether it broke. Stockfish
+  3190 is the highest UCI_Elo there is, and DeepSalmon scores 85% against it, so measure a
+  change against the previous version with `tools/match/`.
 - SalmonPolicy: ~880, extrapolated from 200 games against Stockfish 1320 at
   0.1 s/move.
 

@@ -60,8 +60,8 @@
     "label": "DeepSalmon",
     "type": "builtin",
     "script": "DeepSalmon.py",
-    "elo": 3270,
-    "blurb": "Looks much further ahead than the others by spending little time on unpromising moves, with a network trained on people's games and its own searches.",
+    "elo": 3490,
+    "blurb": "Looks much further ahead than the others by spending little time on unpromising moves, with a network trained on its own searches and on games of Leela and Stockfish.",
     "tags": [
       "selective search",
       "own network",
